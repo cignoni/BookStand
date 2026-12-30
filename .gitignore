@@ -1,0 +1,31 @@
+# Local environment and build output
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+/build/
+/dist/
+.DS_Store
+.idea/
+.vscode/
+
+# Scratch designs, solver work and local tests
+/outputs/
+/runs/
+/tests/local/
+*.frd
+*.sta
+*.cvg
+*.12d
+*.log
+
+# Keep historical sources, presets, illustrations and results in the tree.
+# Retain the four reference PLYs used by the viewer.
+Experiments/**/*.stl
+Experiments/**/*.3mf
+Experiments/**/*.ply
+!Experiments/14-graded/meshes/*.ply
+Experiments/**/*.zip

@@ -1,0 +1,19 @@
+QMainWindow, QWidget { background: #edf2f5; color: #233d53; font-size: 13px; }
+QFrame#panel, QFrame#panel QWidget { background: white; }
+QFrame#panel { border: 1px solid #d5dfe6; border-radius: 10px; }
+QLabel#brand { font-size: 21px; font-weight: 700; color: #16374b; }
+QLabel#heading { font-size: 17px; font-weight: 600; }
+QLabel#metrics { background: #213e53; color: #eef7fa; padding: 11px; border-radius: 6px; font-weight: 500; }
+QPushButton, QComboBox, QSpinBox, QDoubleSpinBox { background: white; border: 1px solid #c9d6dd; padding: 5px 8px; border-radius: 5px; }
+QPushButton:hover, QComboBox:hover { border-color: #20789a; }
+QPushButton#primary, QPushButton:checked { background: #126888; color: white; border-color: #126888; }
+QPushButton:disabled, QPushButton#primary:disabled {background: #d7e1e6; color: #8296a3; border-color: #d7e1e6; }
+QTabWidget::pane {border: none; }
+QTabBar::tab {padding: 9px 9px; border-bottom: 2px solid #dce5eb; }
+QTabBar::tab:selected {border-bottom: 2px solid #157da3; color: #126888; font-weight: bold; }
+QSlider { min-height: 16px; }
+QSlider::groove:horizontal { height: 4px; background: #e2eaef; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #4a93ac; border-radius: 2px; }
+QSlider::handle:horizontal { width: 14px; background: #136c8f; border-radius: 7px; margin: -5px 0; }
+QFrame#panel QPushButton#primary { background: #126888; color: white; border-color: #126888; }
+QFrame#panel QPushButton#primary:disabled {background: #d7e1e6; color: #526879; border-color: #d7e1e6; }
