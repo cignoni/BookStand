@@ -12,6 +12,7 @@ The package runs from the project root. It reads the shared SVG and archived PLY
 | surface | Gmsh triangulation, two-sided extrusion and Laplacian rib profiles |
 | inlay | SVG letter, concentric copyleft symbol and complementary print volumes |
 | engine, worker, package | Geometry orchestration, metrics, topology checks, bridge checks and STL or 3MF writing |
+| book | Illustrative book and the FEM load areas cut from the displayed surface |
 | viewer, window | PyVista camera and fields, PySide6 controls, process lifecycle and file dialogs |
 
 The 16 controls vary the profile, lattice and finish of experiment 18. Panel thickness scales the reference ramp with a transition at the feet. Rim rounding scales the displacement from the 64-pass kernel. Roof target controls the correction of planar cells before rounding. Export checks connected downward patches shallower than 45° on the final outer surface against 8 mm. This is a geometric warning, not a hard optimization constraint. The logo colour is represented by a separate solid sharing the body's interface. Single-material STL uses the continuous exterior.

@@ -31,6 +31,8 @@ Gmsh meshes the developed panels and holes of the active design. Quadratic trian
 
 Book mass times 9.81 is resolved along the two perpendicular bearing normals. Forces are distributed by developed area to midplane corner nodes on a 20 mm shelf strip and an upper backrest patch 75–155 mm from the lower bend. The contact width is centred and limited to 130 mm. The front foot restrains X and Y, with a single Z anchor. The rear restrains Y in both cases and X for grip. X points rearward, Y upward and Z across the stand. Each case must balance the applied force before publication.
 
+**Book** above the design preview draws these load areas in orange on the visible surface, from the same definition the solid model uses. The solver selects whole triangles, so its edges can differ by up to one element. The 240 × 170 × 30 mm book is an illustration. Its section follows experiment 06, its page width is an estimate, and neither its size nor the mass setting changes the areas.
+
 The stress field is von Mises stress from recovered nodal tensors. P99 uses boundary area weights. Peaks are boundary maxima and depend on mesh resolution. PLY properties are quality and von_mises_MPa, displacement_mm, and displacement components ux, uy, uz in mm. Surface triangles include midside nodes. The two support cases idealize contact. The linear isotropic model omits changing contact, friction limits, large rotations, buckling, creep and printed layer anisotropy. Interpret the results as comparisons, especially for large motion. They are not a load rating.
 
 ## Experiment 18 reference run

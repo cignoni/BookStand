@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
 )
 from . import project
 from .analysis import Analysis
+from .book import caption
+from .profile import profile
 from .viewer import Viewer, field
 
 
@@ -149,6 +151,9 @@ class Studio(QMainWindow):
         self.camera.addItems(["Upright", "Front", "Side", "Print", "Logo"])
         self.wire = button("Edges", self.draw)
         self.wire.setCheckable(True)
+        self.book = button("Book", self.show_book)
+        self.book.setCheckable(True)
+        self.book.setToolTip("Show a book and the areas loaded in the FEM")
         row(
             right,
             self.scene,
@@ -156,6 +161,7 @@ class Studio(QMainWindow):
             button("PLY…", self.open_field),
             None,
             self.camera,
+            self.book,
             self.wire,
             button("Fit", self.orient),
         )
@@ -176,6 +182,9 @@ class Studio(QMainWindow):
         self.view.probed.connect(self.probe.setText)
         right.addWidget(self.inspect)
         self.inspect.hide()
+        self.legend = QLabel()
+        right.addWidget(self.legend)
+        self.legend.hide()
         self.metrics = QLabel("Building the first preview…")
         self.metrics.setObjectName("metrics")
         right.addWidget(self.metrics)
@@ -348,6 +357,7 @@ class Studio(QMainWindow):
                         pv.PolyData.from_regular_faces(data[v], data[f])
                         for v, f in [("v", "f"), ("a", "t")]
                     ]
+                self.view.model = profile(self.submitted)
                 first = self.last is None
                 self.last = self.submitted
                 self.info = info
@@ -379,13 +389,21 @@ class Studio(QMainWindow):
     def orient(self, *_):
         self.view.orient(self.camera.currentText())
 
+    def show_book(self):
+        self.view.book = self.book.isChecked()
+        if self.view.parts:
+            self.draw()
+            self.view.fit()
+
     def draw(self, *_, reset=False):
         self.view.edges = self.wire.isChecked()
         mesh = self.view.reference
         unit = "mm" if self.units.currentIndex() else "MPa"
+        self.legend.setVisible(mesh is None and self.view.book)
         if mesh is None:
             if not self.view.parts:
                 return
+            self.legend.setText(caption(self.view.model))
             if self.last == self.parameters():
                 size = " × ".join(f"{x:.1f}" for x in self.info["size"])
                 self.metrics.setText(
@@ -409,6 +427,7 @@ class Studio(QMainWindow):
             QMessageBox.warning(self, "Cannot read field", str(error))
             return
         self.inspect.setVisible(bool(path))
+        self.book.setVisible(not path)
         self.warp.blockSignals(True)
         self.warp.setValue(0)
         self.warp.setVisible(bool(path) and "U" in self.view.reference.array_names)

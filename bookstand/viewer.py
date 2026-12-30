@@ -6,6 +6,7 @@ import pyvista as pv
 from pyvistaqt import QtInteractor
 from PySide6.QtCore import Signal
 from vtkmodules.vtkRenderingCore import vtkCellPicker
+from . import book
 
 
 def field(path):
@@ -43,6 +44,8 @@ class Viewer(QtInteractor):
         self.enable_parallel_projection()
         self.show_axes()
         self.parts = []
+        self.model = None
+        self.book = False
         self.reference = None
         self.edges = False
         self.direction = "Upright"
@@ -103,6 +106,31 @@ class Viewer(QtInteractor):
             self.camera.zoom(1.10 if self.reference is not None else 1.16)
         self.render()
 
+    def fit(self):
+        self.reset_camera()
+        self.camera.zoom(1.16)
+        self.render()
+
+    def add_book(self):
+        for (*_, normal), patch in zip(
+            book.contacts(self.model), book.areas(self.model, self.parts[0])
+        ):
+            # Lift the overlay slightly to keep it in front of the same surface.
+            self.add_mesh(
+                patch.translate([*(0.15 * normal), 0]),
+                color="#f0561d",
+                ambient=0.5,
+                render=False,
+            )
+        solid = book.solid(self.model)
+        self.add_mesh(solid, color="#8a6f5a", opacity=0.22, render=False)
+        self.add_mesh(
+            solid.extract_feature_edges(60),
+            color="#5b4636",
+            line_width=1.5,
+            render=False,
+        )
+
     def draw(self, reset=False, unit="MPa", factor=0):
         self.selected = None
         camera = self.camera_position
@@ -132,6 +160,8 @@ class Viewer(QtInteractor):
                     edge_color="#193753",
                     render=False,
                 )
+            if self.book:
+                self.add_book()
         else:
             self.shown = self.reference.copy(deep=True)
             if factor and "U" in self.reference.array_names:

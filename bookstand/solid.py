@@ -4,7 +4,7 @@ from functools import cache
 from dataclasses import dataclass
 import numpy as np
 import gmsh
-from .profile import sculpt
+from .profile import CONTACT_WIDTH, contacts, sculpt
 from .inlay import raise_lip
 from .surface import rim_mapping
 
@@ -130,14 +130,11 @@ def make_solid(model, holes, h, layers, kg):
     if area.min() <= 0:
         raise ValueError("Inverted panel triangle")
     force = np.zeros((K, 2))
-    for a, b, axis in [
-        (breaks[3] - 20, breaks[3], model.u),
-        (breaks[4] + 75, breaks[4] + 155, model.n),
-    ]:
+    for a, b, axis in contacts(model):
         use = (
             (cent[:, 0] >= a)
             & (cent[:, 0] <= b)
-            & (abs(cent[:, 1] - model.width / 2) <= 65)
+            & (abs(cent[:, 1] - model.width / 2) <= CONTACT_WIDTH / 2)
         )
         np.add.at(
             force,

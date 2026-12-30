@@ -23,7 +23,7 @@ python3.13 -m venv .venv
 ## Try a design
 
 1. Under **Lattice**, change Rows from 14 to 12. The opening count updates immediately and the background job rebuilds the preview after a short pause. Drag to orbit, Shift-drag to pan and scroll to zoom.
-2. Use **Finish** to vary panel thickness, section rounding and the logo. Choose **Logo** to inspect the equal stroke and gap. **Print** shows the sideways build direction.
+2. Use **Finish** to vary panel thickness, section rounding and the logo. Choose **Logo** to inspect the equal stroke and gap. **Print** shows the sideways build direction. **Book** shows an illustrative book and the areas loaded in the FEM.
 3. **Save as** stores the design parameters in JSON. **Open** restores them. Edits are in memory until saved.
 4. Open **FEM** and click **Run FEM**. Select the support case, switch between stress and displacement, right-click to probe, and vary **Deform**. The [FEM guide](doc/FEM.md) covers solver setup, assumptions and saved results. CalculiX is installed locally on the configured Mac. On a new machine provide the solver executable via CCX or PATH. Optimization is planned.
 5. Return to **Design preview** and choose **Export print**. A full rebuild checks mesh closure and the longest shallow roof in each print direction. Choose **3MF** for the separate body and monogram or **STL** for a single solid with the inlay filled flush. Check filament assignments, fine details and support paths in your slicer. A geometric check cannot predict sag or load capacity.

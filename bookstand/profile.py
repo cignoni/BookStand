@@ -148,6 +148,16 @@ def profile(p):
     )
 
 
+# Width of the loaded areas across the stand, centred, in mm.
+CONTACT_WIDTH = 130
+
+
+def contacts(model):
+    """Developed start, end and outward normal of the loaded shelf and back areas."""
+    b = model.breaks
+    return [(b[3] - 20, b[3], model.u), (b[4] + 75, b[4] + 155, -model.n)]
+
+
 def sag(model, z, drop):
     if drop == 0:
         return np.zeros_like(z)
