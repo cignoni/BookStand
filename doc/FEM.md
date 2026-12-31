@@ -18,7 +18,7 @@ A run stores the exact parameters as design.json and settings.json. To repeat a 
 .venv/bin/python -m bookstand.fem runs/replay
 ```
 
-The worker writes files into that directory. The GUI creates a unique folder for each run. Logs and input decks persist. The temporary FRD and solver scratch files are discarded. Every case has a 30-minute solver timeout. The numerical and display tests are separate.
+In settings.json, book holds the size of a real book. It is null for the generic load, and runs saved without it use the generic load. The worker writes files into that directory. The GUI creates a unique folder for each run. Logs and input decks persist. The temporary FRD and solver scratch files are discarded. Every case has a 30-minute solver timeout. The numerical and display tests are separate.
 
 ```sh
 .venv/bin/python -m unittest -v
@@ -29,9 +29,21 @@ The worker writes files into that directory. The GUI creates a unique folder for
 
 Gmsh meshes the developed panels and holes of the active design. Quadratic triangles are extruded into one or two layers of 15-node solid wedges using the print profile, thickness, rounding, lip rise and crown deformation. The nominal mesh size is an upper target, with local refinement near folds. The inlay is modelled as continuous material. Changing the colour interface alone has no structural effect. The curved free-end caps and local details are approximated.
 
-Book mass times 9.81 is resolved along the two perpendicular bearing normals. Forces are distributed by developed area to midplane corner nodes on a 20 mm shelf strip and an upper backrest patch 75–155 mm from the lower bend. The contact width is centred and limited to 130 mm. The front foot restrains X and Y, with a single Z anchor. The rear restrains Y in both cases and X for grip. X points rearward, Y upward and Z across the stand. Each case must balance the applied force before publication.
+The load is either a real book or the generic load of the earlier experiments, which stays the default.
 
-**Book** above the design preview draws these load areas in orange on the visible surface, from the same definition the solid model uses. The solver selects whole triangles, so its edges can differ by up to one element. The 240 × 170 × 30 mm book is an illustration. Its section follows experiment 06, its page width is an estimate, and neither its size nor the mass setting changes the areas.
+For the **generic load**, book mass times 9.81 is resolved along the two perpendicular bearing normals. Forces are distributed by developed area to midplane corner nodes on a 20 mm shelf strip and an upper backrest patch 75–155 mm from the lower bend. The contact width is centred and limited to 130 mm. When the straight back is shorter than 160 mm, the patch and the illustrated book shrink in proportion, because a 240 mm book would tip over the top. A crown drop above 27 mm trims the patch where the back ends and leaves the rest in place. For a **real book**, chosen under **Book** or entered as width, height, thickness and mass:
+
+- The book is closed, rigid, upright and centred, with its weight at the middle of its volume. Friction is ignored, so the shelf carries W cos(tilt) and the back W sin(tilt).
+- It touches the flat shelf and the flat back wherever its faces cover them, outside the two folds and below the crown. A book wider or taller than the stand sticks out and loads only what is behind it.
+- On each surface the pressure varies linearly and is never negative. It is set on the finished node positions so that the total force and moments equal those of the weight at the centre of the book. A book whose centre faces the middle of the back presses evenly. A tall one presses more towards the top, and beyond a point not at all at the bottom. **See-through** leaves that part blue.
+- Without friction the moments do not fix a single answer: both centres of pressure can shift together. The model puts them opposite the centre of the book, and moves them only when the stand does not reach there, as for a very thin book or a short back. A real book can lean more on its top or bottom edge, and a stand that bends changes the pressure. Neither is modelled.
+- A book too thick for the space behind the lip, or one that would tip over the back or off the shelf, is refused with an explanation.
+
+The front foot restrains X and Y, with a single Z anchor. The rear restrains Y in both cases and X for grip. X points rearward, Y upward and Z across the stand. Each case must balance the applied force before publication. The feet can pull on the table in this model, so the panel warns when the rear foot would lift and the stand tip forward. This happens around 120 mm height with 7° tilt. The weight of the stand is not included.
+
+Where rim rounding folds a small wedge, which happens with deep crowns, it is faded locally until every integration point has a positive volume.
+
+**Book** above the design preview draws these load areas in orange on the visible surface, from the same definition the solid model uses. The solver selects whole triangles, so its edges can differ by up to one element. The 240 × 170 × 30 mm book is an illustration, shorter on short stands. Its section follows experiment 06, its page width is an estimate, and neither its size nor the mass setting changes the areas. A real book is drawn solid with its cover, and **See-through** shows the areas behind it.
 
 The stress field is von Mises stress from recovered nodal tensors. P99 uses boundary area weights. Peaks are boundary maxima and depend on mesh resolution. PLY properties are quality and von_mises_MPa, displacement_mm, and displacement components ux, uy, uz in mm. Surface triangles include midside nodes. The two support cases idealize contact. The linear isotropic model omits changing contact, friction limits, large rotations, buckling, creep and printed layer anisotropy. Interpret the results as comparisons, especially for large motion. They are not a load rating.
 
@@ -47,5 +59,76 @@ Default geometry, 1 kg book, E = 2500 MPa, Poisson ratio 0.35. Local results are
 | 2.5 mm, two layers, slide | 2.165 | 1.093 | 3.839 |
 
 Both refined solutions locate peak stress at approximately (53.46, 16.28, 48.90) mm. Front and rear vertical reactions are about 8.426 N and 1.384 N. The quick and refined settings change both mesh size and layer count. This comparison alone does not establish convergence.
+
+## Effect of tilt and size
+
+Quick settings, 1 kg, other parameters at their defaults. These are comparisons between designs, not load ratings.
+
+| Change | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm |
+|---|---:|---:|---:|---:|
+| None | 2.22 | 0.56 | 2.15 | 3.88 |
+| No front lip | 2.24 | 0.51 | 2.17 | 3.88 |
+| 20° tilt | 2.30 | 1.09 | 4.60 | 11.29 |
+| 30° tilt | 5.08 | 2.49 | 8.49 | 17.59 |
+| 30° tilt, 120% panels | 3.77 | 1.49 | 6.28 | 10.48 |
+| 240 mm height | 2.32 | 0.64 | 2.26 | 7.95 |
+| 120 mm height | 1.96 | 0.48 | 1.96 | 0.48 |
+
+## Example books
+
+Default design, quick settings. The generic rows carry the same mass on the fixed areas, for comparison. These runs used CalculiX 2.21 on Linux with one thread.
+
+| Load | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm | Feet front / rear N |
+|---|---:|---:|---:|---:|---:|
+| Ghost in the Shell, 145 × 215 × 17 mm, 0.42 kg | 0.52 | 0.15 | 0.99 | 2.32 | 3.37 / 0.75 |
+| Generic, 0.42 kg | 0.93 | 0.24 | 0.90 | 1.63 | 3.54 / 0.58 |
+| L'arte del fumetto, 202 × 255 × 28 mm, 1.15 kg | 2.74 | 0.90 | 2.68 | 3.93 | 9.55 / 1.73 |
+| Generic, 1.15 kg | 2.56 | 0.64 | 2.47 | 4.47 | 9.68 / 1.60 |
+| L'arte del fumetto, 200 mm wide stand | 2.66 | 0.75 | 2.59 | 2.87 | 9.55 / 1.73 |
+| L'arte del fumetto, 20° tilt | 2.81 | 0.83 | 5.12 | 11.91 | 7.75 / 3.53 |
+| It, 140 × 214 × 65 mm, 0.94 kg, no lip, 10° tilt: tips | 5.70 | 2.73 | 6.68 | 9.37 | 10.67 / −1.45 |
+| It, no lip, 20° tilt | 5.76 | 2.20 | 5.79 | 2.35 | 8.53 / 0.69 |
+| Allegro ma non troppo, 110 × 175 × 7 mm, 0.09 kg | 0.11 | 0.06 | 0.25 | 0.65 | 0.71 / 0.18 |
+| L'insostenibile leggerezza dell'essere, 126 × 197 × 21 mm, 0.34 kg | 0.55 | 0.12 | 0.57 | 1.20 | 2.90 / 0.44 |
+| Le guerre di Lucas, 197 × 267 × 22 mm, 0.925 kg | 1.68 | 0.41 | 2.47 | 5.26 | 7.17 / 1.91 |
+| Gente di Piombino, 290 × 330 × 30 mm, 2.5 kg | 6.14 | 2.42 | 6.48 | 11.74 | 18.84 / 5.69 |
+| Gente di Piombino, 2.5 mm mesh, 2 layers | 6.18 | 2.38 | 6.67 | 11.66 | 18.84 / 5.69 |
+| Gente di Piombino, 200 mm wide, 120% panels, 172 g | 4.51 | 1.39 | 4.37 | 4.89 | 18.96 / 5.56 |
+| Gente di Piombino, the same with 3 mm ribs, 194 g | 3.65 | 1.10 | 3.60 | 3.78 | 18.96 / 5.56 |
+
+It does not fit behind the lip at any shelf depth: 47 mm are free with the default 50 mm shelf and 62 mm with the deepest. Without the lip it needs at least 16° of tilt, because its weight otherwise lies in front of the bend where the stand rests on the table. Neither height nor shelf depth changes that. The legend says so before a run.
+
+The middle of Gente di Piombino is 165 mm above the shelf, close to the top of the default back, so it presses only on the upper part. It does not tip the stand. A higher stand spreads the load but bends more with the rear foot sliding, and so does more tilt. A wider stand with thicker panels and ribs helps most.
+
+The feet carry the same loads as a hand calculation with the weight at the centre of the book.
+
+## Effect of the pattern
+
+Quick settings, 1 kg, other parameters at their defaults, no Lloyd passes for the irregular patterns. Each row is the mean of five seeds, with the range of the peak stress, except the diamonds, which have no seed. In the second group the panel thickness brings every stand to 130 g. The diamonds also need wider ribs for that.
+
+| Pattern | Weight g | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm |
+|---|---:|---:|---:|---:|---:|
+| Staggered grid | 115 | 2.28 (2.22–2.39) | 0.57 | 2.20 (2.15–2.31) | 3.88 |
+| Random points | 142 | 2.66 (2.28–3.06) | 0.41 | 2.58 (2.21–3.00) | 2.69 |
+| Poisson disk | 130 | 2.27 (1.71–2.86) | 0.44 | 2.23 (1.67–2.86) | 3.16 |
+| Diamond grid | 106 | 3.48 | 0.66 | 3.47 | 4.72 |
+| Tangent circles | 129 | 1.84 (1.79–1.91) | 0.44 | 1.78 (1.73–1.86) | 3.24 |
+| Grid, 118% panels | 130 | 1.77 (1.74–1.85) | 0.41 | 1.74 (1.71–1.79) | 2.43 |
+| Diamonds, 118% panels, 2.36 mm ribs | 130 | 1.98 | 0.41 | 1.96 | 2.50 |
+| Random, 88–90% panels | 130 | 3.04 (2.63–3.56) | 0.50 | 2.95 (2.55–3.49) | 3.73 |
+| Poisson disk, 98–101% panels | 130 | 2.28 (1.74–2.86) | 0.44 | 2.24 (1.70–2.86) | 3.20 |
+
+Larger openings in the tangent circles, with 100% panels. Each row is the mean of three seeds.
+
+| Largest opening | Weight g | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm |
+|---|---:|---:|---:|---:|---:|
+| Ellipses, 20 mm | 116 | 3.16 (2.89–3.38) | 0.61 | 3.17 (3.09–3.29) | 4.95 |
+| Full circles, 20 mm | 108 | 2.54 (2.31–2.74) | 0.56 | 2.43 (2.24–2.62) | 4.46 |
+| Ellipses, 40 mm | 109 | 4.44 (3.84–4.82) | 0.82 | 4.57 (4.48–4.69) | 6.64 |
+| Full circles, 40 mm | 91 | 3.43 (3.03–3.66) | 0.72 | 3.25 (2.91–3.44) | 6.22 |
+
+Full circles are lighter and stronger than ellipses of the same width, which leave thin ribs that run across the load.
+
+At equal weight the staggered grid has the lowest peak stress and moves least. The diamonds are almost as stiff, with a slightly higher peak. The circles have nearly the peak stress of the grid, but bend more. Poisson disk and random points come last. With default settings the diamonds are the lightest and have the highest peak. The peak of an irregular pattern depends on the seed, so check the design you mean to print. These runs used CalculiX 2.21 on Linux.
 
 Replaying the historical experiment 07 grip deck with the new field reader reproduced all 159,047 archived boundary values within 0.000001 MPa and 0.000001 mm. This checks the solver and postprocessing against that deck. The current generator was separately checked on the default design and a modified 176-opening design at 1.5 kg.

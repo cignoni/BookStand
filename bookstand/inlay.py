@@ -4,6 +4,8 @@ from fontTools.pens.recordingPen import RecordingPen
 from shapely import Polygon, constrained_delaunay_triangles, orient_polygons
 from shapely.affinity import affine_transform
 from scipy.interpolate import LinearNDInterpolator
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 import numpy as np
 from shapely import Point, MultiPolygon, box
 from .project import ROOT
@@ -65,10 +67,11 @@ def mark(center, WIDTH):
     return shape
 
 
-RISE = 8.5
+RISE = 8.5  # Extra lip height behind the logo.
 
 
 def raise_lip(m, v):
+    """Raise the middle of the lip to make room for the logo."""
     center = m.width / 2
     h = (v[:, :2] - m.A) @ m.u
     depth = (v[:, :2] - m.A) @ m.n
@@ -83,6 +86,17 @@ def raise_lip(m, v):
     return h + rise, depth, x
 
 
+def pieces(f):
+    """Label triangles that are connected through shared edges."""
+    edges = np.sort(f[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
+    _, edge = np.unique(edges, axis=0, return_inverse=True)
+    order = np.argsort(edge, kind="stable")
+    same = edge[order][1:] == edge[order][:-1]
+    a, b = order[1:][same] // 3, order[:-1][same] // 3
+    graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(f), len(f)))
+    return connected_components(graph, directed=False)[1]
+
+
 def engrave(m, v, f):
     DEPTH = m.p["depth"]
     center = m.width / 2
@@ -91,9 +105,22 @@ def engrave(m, v, f):
         (depth < -0.80) & (h >= -10.0001) & (h < RISE + 0.001) & (abs(x - center) < 17)
     )
     cut = sel[f].all(axis=1)
-    edges = f[cut][:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
-    boundary = set(map(tuple, edges)) - set(map(tuple, edges[:, ::-1]))
-    nxt = dict(boundary)
+    while True:
+        edges = f[cut][:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+        boundary = set(map(tuple, edges)) - set(map(tuple, edges[:, ::-1]))
+        nxt = dict(boundary)
+        if len(nxt) == len(boundary):
+            break
+        # The coarse mesh can leave pieces that touch at one vertex. Keep the
+        # largest one, or trim a piece that touches itself.
+        ids = np.flatnonzero(cut)
+        label = pieces(f[ids])
+        size = np.bincount(label)
+        if len(size) > 1:
+            cut[ids[label != size.argmax()]] = False
+        else:
+            starts, count = np.unique([a for a, _ in boundary], return_counts=True)
+            cut &= ~np.isin(f, starts[count > 1]).any(axis=1)
     loop = [next(iter(nxt))]
     while loop[-1] in nxt:
         loop.append(nxt.pop(loop[-1]))

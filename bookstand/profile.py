@@ -2,12 +2,14 @@
 
 import numpy as np
 from types import SimpleNamespace
+from .project import back_length
 
 
 def profile(p):
     lean, shelf, width = p["lean"], p["shelf"], p["width"]
-    rear, back_length = 7, 173.21600305701176
+    rear = 7
     lip, bend, crown = 15, 5, 7
+    front = p["front"]
 
     wall = 2.4
 
@@ -16,10 +18,12 @@ def profile(p):
 
     u, n = unit(90 - lean), unit(-lean)
     C = np.array([shelf - bend, bend + wall / 2])
-    L = C - (shelf - 2 * bend) * n
-    A = L - bend * n + (lip - bend) * u
+    # Without a lip the flat shelf reaches the same depth and starts the sheet.
+    flat = shelf - (2 * bend if front else bend)
+    L = C - flat * n
+    A = L - bend * n + (lip - bend) * u if front else L
     B = C + bend * n
-    T = B + back_length * u
+    T = B + back_length(p) * u
     crown_center = T + crown * n
     D = crown_center + crown * unit(rear)
     F = D + (D[1] - wall / 2) / np.cos(np.radians(rear)) * unit(rear - 90)
@@ -27,9 +31,9 @@ def profile(p):
     breaks = np.cumsum(
         [
             0,
-            lip - bend,
-            np.pi * bend / 2,
-            shelf - 2 * bend,
+            (lip - bend) * front,
+            np.pi * bend / 2 * front,
+            flat,
             np.pi * bend / 2,
             length(T - B),
             np.radians(180 - lean - rear) * crown,
@@ -38,7 +42,7 @@ def profile(p):
     )
 
     def curve(s):
-        k = np.clip(np.searchsorted(breaks, s, side="right") - 1, 0, 6)
+        k = np.clip(np.searchsorted(breaks, s, side="right") - 1, 0 if front else 2, 6)
         d = s - breaks[k]
         return np.stack(
             [
@@ -57,20 +61,18 @@ def profile(p):
     def thickness(s):
         # Map the resized panels to the reference thickness ramp.
         original = s
-        s = np.interp(
-            s,
-            breaks,
-            [
-                0,
-                10,
-                17.85398163,
-                57.85398163,
-                65.70796327,
-                238.92396632,
-                258.83817309,
-                434.5013095,
-            ],
-        )
+        reference = [
+            0,
+            10,
+            17.85398163,
+            57.85398163,
+            65.70796327,
+            238.92396632,
+            258.83817309,
+            434.5013095,
+        ]
+        i = slice(None) if front else [0, 3, 4, 5, 6, 7]
+        s = np.interp(s, breaks[i], np.array(reference)[i])
         knots = [
             0,
             12,
@@ -129,7 +131,21 @@ def profile(p):
         )
         return base * factor
 
+    # Lowering the crown slides the tangent points along both panels.
+    back = unit(90 + rear)
+    bisector = -(u + back)
+    bisector /= np.linalg.norm(bisector)
+    growth = bisector @ n
+    # Spread a deep drop over more of the panels, so that they never fold.
+    slide = (bisector @ u) / (-bisector[1] - growth)
+    blend = min(max(78, -slide * p["drop"] / 0.45), length(T - B), length(F - D))
+
     return SimpleNamespace(
+        back=back,
+        bisector=bisector,
+        growth=growth,
+        slide=slide,
+        blend=blend,
         width=width,
         unit=unit,
         rear=rear,
@@ -138,6 +154,7 @@ def profile(p):
         n=n,
         A=A,
         T=T,
+        crown=crown,
         crown_center=crown_center,
         D=D,
         lip=lip,
@@ -148,49 +165,64 @@ def profile(p):
     )
 
 
-# Width of the loaded areas across the stand, centred, in mm.
-CONTACT_WIDTH = 130
-
-
-def contacts(model):
-    """Developed start, end and outward normal of the loaded shelf and back areas."""
-    b = model.breaks
-    return [(b[3] - 20, b[3], model.u), (b[4] + 75, b[4] + 155, -model.n)]
-
-
 def sag(model, z, drop):
+    """Circular arc across the stand. Straight flanks keep deep arcs printable."""
     if drop == 0:
         return np.zeros_like(z)
     half = model.width / 2
-    radius = (half**2 + drop**2) / (2 * drop)
-    return radius - np.sqrt(radius**2 - (z - half) ** 2)
+    slope = 0.92  # Just under 45° in the sideways print.
+    if 2 * half * drop <= slope * (half**2 - drop**2):
+        radius = (half**2 + drop**2) / (2 * drop)
+        return radius - np.sqrt(radius**2 - (z - half) ** 2)
+    radius = (slope * half - drop) / (np.sqrt(1 + slope**2) - 1)
+    least = 0.4 * half
+    if radius < least:
+        # The drop is too deep for this width, so the flanks must be steeper.
+        radius = least
+        k = drop - least
+        slope = (
+            (k + np.sqrt(k**2 - (half**2 - least**2) * (k**2 - least**2) / half**2))
+            * half
+            / (half**2 - least**2)
+        )
+    x = abs(z - half)
+    edge = radius * slope / np.sqrt(1 + slope**2)
+    arc = radius - np.sqrt(radius**2 - np.minimum(x, edge) ** 2)
+    return arc + slope * np.maximum(x - edge, 0)
+
+
+def crown_radius(model, z):
+    """Centreline radius of the finished crown at positions z across the stand."""
+    lowered = sag(model, z, model.p["drop"]) / (-model.bisector[1] - model.growth)
+    return model.crown + model.growth * lowered
 
 
 def sculpt(model, v):
     CROWN_DROP, LIP_DROP = model.p["drop"], model.p["lip"]
-    assert 0 <= LIP_DROP < model.lip - model.bend and 0 <= CROWN_DROP <= 28
     xy = v[:, :2].astype(float)
     z = np.clip(v[:, 2].astype(float), 0, model.width)
-    # Compress only the straight shank and translate its small rounded cap.
-    h = (xy - model.A) @ model.u
-    lip = (xy - model.A) @ model.n < 3
-    shift = sag(model, z, LIP_DROP) * np.clip(1 + h / (model.lip - model.bend), 0, 1)
-    xy[lip] -= shift[lip, None] * model.u
+    if model.p["front"]:
+        assert 0 <= LIP_DROP < model.lip - model.bend
+        # Compress only the straight shank and translate its small rounded cap.
+        h = (xy - model.A) @ model.u
+        lip = (xy - model.A) @ model.n < 3
+        shift = sag(model, z, LIP_DROP) * np.clip(
+            1 + h / (model.lip - model.bend), 0, 1
+        )
+        xy[lip] -= shift[lip, None] * model.u
     # Lower the tangent top arc and increase its radius so both bearing
     # planes remain unchanged. Its centre travels along the angle bisector.
-    back = model.unit(90 + model.rear)
-    bisector = -(model.u + back)
-    bisector /= np.linalg.norm(bisector)
-    growth = bisector @ model.n
+    back, bisector, growth = model.back, model.bisector, model.growth
     dist = sag(model, z, CROWN_DROP) / (-bisector[1] - growth)
     offset = xy - model.crown_center
     top = ((offset @ model.u) >= 0) & ((offset @ back) >= 0)
-    active = top | (xy[:, 1] > min(model.T[1], model.D[1]) - 80)
+    # The lip and shelf also lie in front of the crown but must not move.
+    active = top | ((xy - model.T) @ model.n > -4)
     front = (offset @ (model.n + model.unit(model.rear))) < 0
     for tangent, at, mask in [(model.u, model.T, front), (back, model.D, ~front)]:
         side = active & ~top & mask
         s = (xy[side] - at) @ tangent
-        ratio = np.clip(1 + s / 78, 0, 1)
+        ratio = np.clip(1 + s / model.blend, 0, 1)
         xy[side] += tangent * (dist[side] * ratio * (bisector @ tangent))[:, None]
     radial = offset[top] / np.linalg.norm(offset[top], axis=1)[:, None]
     xy[top] += dist[top, None] * (bisector + growth * radial)

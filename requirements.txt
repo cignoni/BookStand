@@ -9,3 +9,4 @@ shapely==2.2.0
 gmsh==5.0.0
 fonttools==4.69.1
 plyfile==1.1.5
+mitsuba==3.10.0

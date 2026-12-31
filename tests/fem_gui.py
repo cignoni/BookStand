@@ -71,6 +71,24 @@ try:
     assert window.scene.currentIndex() == 0 and not panel.results
     panel.restore(panel.folder)
     assert panel.mass.value() == 1 and len(panel.results) == 2
+    # The load of a real book: solve one case, change it, and restore the run.
+    panel.books.setCurrentIndex(1)
+    panel.support.setCurrentIndex(1)
+    panel.run.click()
+    wait()
+    assert len(panel.results) == 1 and "Ghost" in panel.summary.text()
+    book, folder = panel.book(), panel.folder
+    window.resize(980, 710)
+    shot("book")
+    QTest.qWait(300)
+    if len(sys.argv) > 1:
+        window.grab().save(str(Path(sys.argv[1]) / "book-panel.png"))
+    panel.books.setCurrentIndex(0)
+    assert not panel.results
+    panel.restore(folder)
+    assert panel.book() == book and panel.mass.value() == 0.42
+    assert panel.reopen.isEnabled()
+    panel.support.setCurrentIndex(0)
     panel.mass.setValue(2.0)
     panel.run.click()
     QTest.qWait(250)

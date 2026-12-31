@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 from plyfile import PlyData, PlyElement
 from . import project
+from .contact import MASS, Book
 from .profile import profile
 from .pattern import design
 from .solid import make_solid, deck
@@ -138,7 +139,7 @@ def run(folder):
         settings[k] for k in ("kg", "h", "layers", "E", "nu", "case")
     ]
     if not (
-        0.1 <= kg <= 10
+        MASS[0] <= kg <= MASS[1]
         and 1.8 <= h <= 5
         and layers in [1, 2]
         and 100 <= E <= 30000
@@ -148,7 +149,9 @@ def run(folder):
         raise ValueError("Invalid FEM settings")
     print("Gmsh · Building quadratic solid")
     model = profile(p)
-    solid = make_solid(model, design(model), h, layers, kg)
+    # Runs without a book, and those of earlier versions, use the generic load.
+    book = Book(**settings["book"]) if settings.get("book") else None
+    solid = make_solid(model, design(model), h, layers, kg, book)
     report = dict(
         nodes=len(solid.nodes), wedges=len(solid.elements), settings=settings, cases={}
     )

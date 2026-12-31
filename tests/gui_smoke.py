@@ -6,8 +6,10 @@ import time
 from pathlib import Path
 
 os.environ["QT_API"] = "pyside6"
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QToolTip
 from PySide6.QtTest import QTest
+from bookstand.help import InfoButton
+from bookstand.picture import Picture
 from bookstand.window import Studio
 from bookstand.project import DEFAULT
 
@@ -17,11 +19,11 @@ window = Studio()
 window.show()
 
 
-def wait():
+def wait(limit=45):
     start = time.monotonic()
     while window.job or window.timer.isActive():
         QTest.qWait(50)
-        assert time.monotonic() - start < 45
+        assert time.monotonic() - start < limit
     QTest.qWait(200)
     print(window.metrics.text(), window.status.text(), flush=True)
     assert window.last == window.parameters() and window.exportbutton.isEnabled()
@@ -42,8 +44,60 @@ try:
     window.book.click()
     assert len(window.view.actors) == plain + 4
     shot("book")
+    panel = window.analysis
+    window.tabs.setCurrentWidget(panel)
+    assert window.through.isHidden()
+    panel.books.setCurrentIndex(1)
+    assert panel.book().thickness == 17 and panel.mass.value() == 0.42
+    assert len(window.view.actors) == plain + 5 and window.legend.text().count("145")
+    shot("cover")
+    window.through.click()
+    assert len(window.view.actors) == plain + 4
+    shot("see-through")
+    window.through.click()
+    panel.sizes["thickness"].setValue(60)
+    assert panel.books.currentText() == "Custom book" and not panel.book().cover
+    assert "too thick" in window.legend.text()
+    for i in range(1, panel.books.count() - 1):
+        panel.books.setCurrentIndex(i)
+        assert (panel.book(), panel.mass.value()) == panel.books.itemData(i)
+        QTest.qWait(50)
+        assert panel.page.width() <= panel.page.parentWidget().width()
+    panel.books.setCurrentIndex(3)
+    assert "Use no front lip" in window.legend.text()
+    window.inputs["front"].click()
+    wait()
+    assert window.legend.text().startswith("Tips forward")
+    window.view.view_vector((-1, 0.35, -0.8), viewup=(0, 1, 0))
+    window.view.fit()
+    shot("spine")
+    window.inputs["front"].click()
+    wait()
+    panel.books.setCurrentIndex(0)
+    assert panel.book() is None and panel.mass.value() == 1
+    assert window.through.isHidden() and len(window.view.actors) == plain + 4
     window.camera.setCurrentIndex(2)
     shot("book-side")
+    window.camera.setCurrentIndex(0)
+    panel.books.setCurrentIndex(1)
+    start = window.start
+    # A small and noisy render of the current view.
+    window.start = lambda view: start(view=dict(view, width=480, samples=8))
+    window.renderbutton.click()
+    assert window.mode == "render" and not window.tabs.isEnabled()
+    window.start = start
+    wait(120)
+    picture = window.findChild(Picture)
+    assert picture.pixmap.width() == 480 and window.renderbutton.isEnabled()
+    if len(sys.argv) > 1:
+        picture.grab().save(str(Path(sys.argv[1]) / "render.png"))
+    picture.close()
+    window.renderbutton.click()
+    QTest.qWait(250)
+    window.cancelbutton.click()
+    assert not window.job and window.renderbutton.isEnabled()
+    panel.books.setCurrentIndex(0)
+    window.camera.setCurrentIndex(2)
     window.tabs.setCurrentIndex(1)
     window.inputs["rows"].setValue(12)
     window.inputs["web"].setValue(2.25)
@@ -55,6 +109,59 @@ try:
     assert len(window.view.actors) == plain and window.legend.isHidden()
     window.camera.setCurrentIndex(4)
     shot("logo")
+    controls = window.inputs
+    window.inputs["lloyd"].setValue(6)
+    for name, shown in [
+        ("random", "points"),
+        ("poisson", "distance"),
+        ("diamond", "square"),
+        ("circles", "largest"),
+    ]:
+        choice = controls["pattern"]
+        choice.setCurrentIndex(choice.findData(name))
+        assert controls["lloyd"].value() == 0
+        assert controls["seed"].isHidden() == (name == "diamond")
+        assert not controls[shown].isHidden() and controls["rows"].isHidden()
+        wait()
+        assert window.last["pattern"] == name and "openings" in window.count.text()
+        shot(name)
+    window.camera.setCurrentIndex(0)
+    shot("circles-upright")
+    assert "roofs" not in window.count.text()
+    controls["largest"].setValue(40)
+    wait()
+    shot("ellipses")
+    controls["shape"].setCurrentIndex(1)
+    wait()
+    assert "long roofs" in window.count.text()
+    shot("full-circles")
+    window.camera.setCurrentIndex(4)
+    window.apply(dict(DEFAULT, pattern="random", points=90, lloyd=2))
+    assert window.parameters()["points"] == 90 and controls["lloyd"].value() == 2
+    assert not controls["points"].isHidden() and controls["distance"].isHidden()
+    controls["pattern"].setCurrentIndex(0)
+    assert controls["lloyd"].value() == DEFAULT["lloyd"]
+    assert controls["points"].isHidden() and not controls["rows"].isHidden()
+    window.tabs.setCurrentIndex(0)
+    controls["drop"].setValue(91)
+    controls["height"].setValue(130)
+    assert controls["drop"].value() == 65
+    controls["lean"].setValue(30)
+    controls["front"].click()
+    assert not controls["logo"].isEnabled() and not controls["lip"].isEnabled()
+    assert window.camera.currentIndex() == 0
+    wait()
+    assert len(window.view.parts) == 1
+    window.tabs.widget(0).findChildren(InfoButton)[4].click()
+    assert "Crown drop" in QToolTip.text()
+    shot("options")
+    QToolTip.hideText()
+    controls["front"].click()
+    assert controls["logo"].isEnabled()
+    controls["logo"].click()
+    wait()
+    assert len(window.view.parts) == 1 and not controls["depth"].isEnabled()
+    shot("no-logo")
     window.scene.setCurrentIndex(3)
     assert window.view.reference is not None
     assert window.book.isHidden()

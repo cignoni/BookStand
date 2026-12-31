@@ -3,6 +3,8 @@
 import gmsh
 import numpy as np
 from scipy.spatial import cKDTree
+from .profile import crown_radius
+from .project import has_logo
 
 
 # Unit right angle, equally spaced neighbours down the two rays. Each
@@ -108,9 +110,19 @@ def mesh(model, holes, draft):
             for a, b in zip(model.breaks[[1, 3, 5]], model.breaks[[2, 4, 6]])
         ]
 
+        # A deep drop widens the crown towards the sides. Keep its facets small.
+        logo = draft and has_logo(model.p)
+        across = np.linspace(0, model.width, 201)
+        crown = np.clip(0.65 * 15 / crown_radius(model, across), 0.3, 0.65)
+
         def size(dim, tag, s, z, y, lc):
+            if bends[2][0] < s < bends[2][1]:
+                return min(float(np.interp(z, across, crown)), lc)
             if any(a < s < b for a, b in bends):
                 return min(0.65, lc)
+            if logo and s < bends[0][0] and abs(z - model.width / 2) < 19:
+                # Match the node spacing of the export around the logo.
+                return min(0.9, lc)
             return min(1.8, lc)
 
         gmsh.model.mesh.setSizeCallback(size)

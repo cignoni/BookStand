@@ -1,10 +1,29 @@
 import zipfile
 import json
+import numpy as np
+
+
+# Print bed of the target printer, in mm, and the usual corner of the stand on it.
+BED = 256
+CORNER = 45, 30
+
+
+def place(v):
+    """Keep the usual position, or centre a stand that would leave the bed."""
+    low, high = v[:, :2].min(axis=0), v[:, :2].max(axis=0)
+    if max(high + CORNER) <= BED - 5:
+        return CORNER
+    return np.round((BED - low - high) / 2, 2)
 
 
 def package(path, body, accent):
+    """Write the body and, when there is a logo, its inlay as a second part."""
     v, f = body
-    a, t = accent
+    parts = [(1, "Stand", v, f)]
+    if accent:
+        parts.append((2, "Monogram", *accent))
+    components = "".join(f'<component objectid="{i}"/>' for i, *_ in parts)
+    x, y = place(v)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
         z.writestr(
             "[Content_Types].xml",
@@ -24,7 +43,7 @@ def package(path, body, accent):
     <metadata name="Application">BookStand</metadata>
     <metadata name="BambuStudio:3mfVersion">1</metadata>
     <resources><basematerials id="4"><base name="Blue" displaycolor="#5188AD"/><base name="Warm ivory" displaycolor="#FFDFA0"/></basematerials>""")
-            for i, name, xyz, faces in [(1, "Stand", v, f), (2, "Monogram", a, t)]:
+            for i, name, xyz, faces in parts:
                 settings += f'<part id="{i}" subtype="normal_part"><metadata key="name" value="{name}"/><metadata key="extruder" value="{i}"/></part>'
                 emit(
                     f'<object id="{i}" type="model" name="{name}" pid="4" pindex="{i - 1}"><mesh><vertices>\n'
@@ -46,7 +65,7 @@ def package(path, body, accent):
                     )
                 emit("</triangles></mesh></object>")
             emit(
-                """<object id="3" type="model" name="Falesiana"><components><component objectid="1"/><component objectid="2"/></components></object></resources><build><item objectid="3" transform="1 0 0 0 1 0 0 0 1 45 30 0"/></build></model>"""
+                f"""<object id="3" type="model" name="Falesiana"><components>{components}</components></object></resources><build><item objectid="3" transform="1 0 0 0 1 0 0 0 1 {x:g} {y:g} 0"/></build></model>"""
             )
         z.writestr(
             "Metadata/model_settings.config",

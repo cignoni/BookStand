@@ -5,26 +5,111 @@ from pathlib import Path
 import math
 
 ROOT = Path(__file__).resolve().parents[1]
-# group, key, title, default, min, max, increment, unit
+# group, key, title, default, min, max, increment, unit, explanation
+# A maximum can depend on the parameters listed before it. Switches have no range.
+# A choice lists its values and their names instead of a minimum.
 CONTROLS = [
-    ("Profile", "width", "Width", 150, 125, 180, 1, "mm"),
-    ("Profile", "shelf", "Shelf depth", 50, 35, 65, 1, "mm"),
-    ("Profile", "lean", "Back tilt", 10, 7, 17, 1, "°"),
-    ("Profile", "drop", "Crown drop", 22.0, 0, 27, 0.5, "mm"),
-    ("Profile", "lip", "Lip drop", 8.5, 0, 9, 0.5, "mm"),
-    ("Lattice", "rows", "Rows", 14, 10, 16, 1, ""),
-    ("Lattice", "columns", "Columns", 10, 7, 11, 1, ""),
-    ("Lattice", "web", "Rib width", 1.95, 1.6, 3, 0.05, "mm"),
-    ("Lattice", "sigma", "Curve smoothing", 1.65, 0.8, 2.1, 0.05, "mm"),
-    ("Lattice", "lloyd", "Lloyd passes", 4, 0, 10, 1, ""),
-    ("Lattice", "seed", "Random seed", 42, 1, 999, 1, ""),
-    ("Lattice", "target", "Roof target", 6.85, 5, 7.5, 0.05, "mm"),
-    ("Finish", "rounding", "Rim rounding", 1.0, 0, 1, 0.05, ""),
-    ("Finish", "wall", "Panel thickness", 100, 85, 120, 1, "%"),
-    ("Finish", "stroke", "Ring and gap", 0.68, 0.54, 0.79, 0.01, "mm"),
-    ("Finish", "depth", "Inlay depth", 0.8, 0.4, 1, 0.05, "mm"),
-]
+    ("Profile", "width", "Width", 150, 100, 200, 1, "mm",
+     "Size of the stand from left to right. It is printed on its side, so this is also the height of the print."),
+    ("Profile", "height", "Height", 183.0, 120, 240, 1, "mm",
+     "Height from the table to the middle of the crown. The bottom of the back and both feet keep their shape."),
+    ("Profile", "shelf", "Shelf depth", 50, 35, 65, 1, "mm",
+     "Front to back size of the shelf the book sits on. A deeper shelf takes thicker books."),
+    ("Profile", "lean", "Back tilt", 10, 7, 30, 1, "°",
+     "How far the back leans away from vertical. The shelf stays square to the back, so it slopes by the same angle. More tilt suits reading on a table and makes the stand deeper."),
+    ("Profile", "drop", "Crown drop", 22.0, 0, lambda p: p["height"] / 2, 0.5, "mm",
+     "How much lower the top edge is at the two sides than in the middle. 0 gives a straight top. The limit is half the height. Above about 3/8 of the width, the sides overhang too much to print without supports."),
+    ("Profile", "front", "Front lip", True, None, None, None, "",
+     "The raised front edge that stops the book and its pages from sliding forward. Without it the shelf ends in a plain rounded edge, and there is no place for the logo."),
+    ("Profile", "lip", "Lip drop", 8.5, 0, 9, 0.5, "mm",
+     "How much lower the front lip is at the two sides than in the middle. 0 gives a straight lip."),
+    ("Lattice", "pattern", "Pattern", "grid",
+     dict(grid="Staggered grid", diamond="Diamond grid", random="Random points", poisson="Poisson disk", circles="Tangent circles"), None, None, "",
+     "How the centres of the openings are placed. The staggered grid is close to regular. The diamond grid is a square grid turned by 45°, 6% lower than wide so that its sides print without supports. Random points are independent, so openings differ a lot in size and some are too small to cut. Poisson disk is irregular too, but keeps the centres a minimum distance apart and leaves no gap where another would fit. Tangent circles fill the panel with touching circles of different sizes."),
+    ("Lattice", "square", "Square size", 13.0, 8, 18, 0.5, "mm",
+     "Side of the squares, from rib to rib. It is adjusted a little so that a whole number of squares fits across the stand. Squares cut by the edge of the panel become smaller openings."),
+    ("Lattice", "largest", "Largest circle", 9.0, 6, 40, 0.5, "mm",
+     "Size of the largest openings from left to right. Above about 9 mm the large-opening setting decides whether they stay round."),
+    ("Lattice", "smallest", "Smallest circle", 4.0, 3, 6, 0.5, "mm",
+     "Diameter of the smallest openings, or their height if they are ellipses. Gaps are filled with the largest opening that fits, down to this size. A lower value makes the stand lighter."),
+    ("Lattice", "shape", "Large openings", "ellipse",
+     dict(ellipse="Ellipses", circle="Full circles"), None, None, "",
+     "What happens when the largest circle is above about 9 mm. Ellipses are wider than tall, all in the same proportion, and print without supports because the stand is printed on its side. Full circles stay round and are stronger, but their roofs are long and may sag without supports."),
+    ("Lattice", "points", "Points per panel", 140, 60, 200, 1, "",
+     "Random points on each of the front and rear panels. Each makes one opening, except where points fall so close together that the opening would be too small."),
+    ("Lattice", "distance", "Minimum distance", 10.5, 8.5, 16, 0.1, "mm",
+     "Poisson-disk radius: no two centres are closer than this, measured on the flat panel, and no further centre fits. A smaller distance gives more and smaller openings."),
+    ("Lattice", "rows", "Rows", 14, 10, 16, 1, "",
+     "Openings from bottom to top on the front and rear panels. More rows give smaller openings. Where a low or steeply curved side is too short for them all, fewer are made."),
+    ("Lattice", "columns", "Columns", 10, 7, 11, 1, "",
+     "Openings from left to right on each panel. More columns give narrower openings."),
+    ("Lattice", "web", "Rib width", 1.95, 1.6, 3, 0.05, "mm",
+     "Smallest amount of material left between two openings. Wider ribs are stronger and heavier."),
+    ("Lattice", "sigma", "Curve smoothing", 1.65, 0.8, 2.1, 0.05, "mm",
+     "How soft the corners of the openings are. Low values keep them angular, high values make them rounder and a little smaller."),
+    ("Lattice", "lloyd", "Lloyd passes", 4, 0, 10, 1, "",
+     "How many times the pattern is evened out. 0 leaves the centres where the pattern put them. More passes make the openings similar in size and spacing. With Poisson disk, any pass gives up the exact minimum distance."),
+    ("Lattice", "seed", "Random seed", 42, 1, 999, 1, "",
+     "Picks one of many variations of the pattern. The same number always gives the same openings."),
+    ("Lattice", "target", "Roof target", 6.85, 5, 7.5, 0.05, "mm",
+     "Longest nearly flat roof allowed in an opening while printing. Openings above it get a more pointed top. Lower values are easier to print without supports."),
+    ("Finish", "rounding", "Rim rounding", 1.0, 0, 1, 0.05, "",
+     "How rounded the edges of the ribs are. 0 leaves sharp edges, 1 is fully rounded."),
+    ("Finish", "wall", "Panel thickness", 100, 85, 120, 1, "%",
+     "Thickness of the front and rear panels compared with experiment 18. Thicker panels are stiffer, heavier and slower to print."),
+    ("Finish", "logo", "Logo", True, None, None, None, "",
+     "The Officina Falesiana monogram in a second colour, on a small rise in the middle of the front lip. Without it the rise is removed too, and the stand prints in one material."),
+    ("Finish", "stroke", "Ring and gap", 0.68, 0.54, 0.79, 0.01, "mm",
+     "Line width of the ring around the logo and of the gap inside it. Check values near your nozzle size in the slicer."),
+    ("Finish", "depth", "Inlay depth", 0.8, 0.4, 1, 0.05, "mm",
+     "How deep the second colour goes into the lip. Deeper gives a more solid colour and uses more of the second material."),
+]  # fmt: skip
 DEFAULT = {key: d for _, key, _, d, *_ in CONTROLS}
+# Straight length of the back in experiment 18, where the height is 183.
+BACK = 173.21600305701176
+
+
+def crown_rise(lean):
+    """Height of the crown at the reference back length, up to a constant."""
+    a = math.radians(lean)
+    return BACK * math.cos(a) - 12 * math.sin(a)
+
+
+def back_length(p):
+    change = p["height"] - DEFAULT["height"]
+    change -= crown_rise(p["lean"]) - crown_rise(DEFAULT["lean"])
+    return BACK + change / math.cos(math.radians(p["lean"]))
+
+
+# Lattice controls that have no effect on every pattern, by pattern.
+PATTERN_KEYS = dict(
+    grid=["rows", "columns", "sigma", "lloyd", "seed"],
+    diamond=["square", "sigma"],
+    random=["points", "sigma", "lloyd", "seed"],
+    poisson=["distance", "sigma", "lloyd", "seed"],
+    circles=["largest", "smallest", "shape", "seed"],
+)
+
+
+def openings(p):
+    """Openings asked for, or None where the pattern itself decides."""
+    return dict(grid=2 * p["rows"] * p["columns"], random=2 * p["points"]).get(
+        p["pattern"]
+    )
+
+
+def long_roofs(p):
+    """Whether full circles are so large that their roofs exceed the 8 mm limit."""
+    round_ = p["pattern"] == "circles" and p["shape"] == "circle"
+    return round_ and p["largest"] * math.sqrt(0.5) > 8
+
+
+def has_logo(p):
+    return p["front"] and p["logo"]
+
+
+def maximum(p, hi):
+    return hi(p) if callable(hi) else hi
 
 
 def validate(p):
@@ -32,6 +117,15 @@ def validate(p):
         raise ValueError("Missing or unknown design parameters")
     for _, k, title, d, lo, hi, *_ in CONTROLS:
         x = p[k]
+        if type(d) is bool:
+            if type(x) is not bool:
+                raise ValueError(f"{title} must be on or off")
+            continue
+        if type(d) is str:
+            if type(x) is not str or x not in lo:
+                raise ValueError(f"{title} must be one of {', '.join(lo)}")
+            continue
+        hi = maximum(p, hi)
         if (
             type(x) not in (int, float)
             or not math.isfinite(x)
@@ -44,12 +138,28 @@ def validate(p):
 
 def save(path, p):
     Path(path).write_text(
-        json.dumps(dict(bookstand=1, design=validate(p)), indent=2) + "\n"
+        json.dumps(dict(bookstand=5, design=validate(p)), indent=2) + "\n"
     )
 
 
 def load(path):
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or data.get("bookstand") != 1:
+    if not isinstance(data, dict) or data.get("bookstand") not in (1, 2, 3, 4, 5):
         raise ValueError("Unsupported BookStand project")
-    return validate(data.get("design"))
+    p = data.get("design")
+    if data["bookstand"] == 1 and isinstance(p, dict):
+        # Version 1 had a fixed back length and always a lip and a logo.
+        lean = p.get("lean")
+        if type(lean) is not int or not 7 <= lean <= 17:
+            raise ValueError("Back tilt must be between 7 and 17")
+        height = DEFAULT["height"] + crown_rise(lean) - crown_rise(DEFAULT["lean"])
+        p = dict(p, height=round(height, 2), front=True, logo=True)
+    # Controls that later versions added take their defaults.
+    for version, keys in [
+        (3, ("pattern", "points", "distance")),
+        (4, ("square", "largest", "smallest")),
+        (5, ("shape",)),
+    ]:
+        if data["bookstand"] < version and isinstance(p, dict):
+            p = {k: DEFAULT[k] for k in keys} | p
+    return validate(p)

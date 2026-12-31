@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 from plyfile import PlyData
 from bookstand import fem, project
-from bookstand.solid import make_solid, deck
+from bookstand.solid import make_solid, deck, shape_gradients
 from bookstand.profile import profile
 from bookstand.pattern import design
 
@@ -24,6 +24,20 @@ class TestFEM(unittest.TestCase):
             path.write_text(" -4  DISP\n -3\n")
             with self.assertRaises(ValueError):
                 fem.read_fields(path, 3)
+
+    def test_steep_crown(self):
+        """Every wedge must keep a positive volume where the solver integrates."""
+        gradients = shape_gradients()
+        for change in [
+            dict(drop=57.0),
+            dict(width=100, height=120.0, lean=30, drop=60.0, front=False),
+        ]:
+            model = profile(dict(project.DEFAULT, **change))
+            s = make_solid(model, design(model), 3.2, 1, 1)
+            wedges = s.nodes[s.elements].astype(float)
+            jacobian = np.einsum("pnd,enk->epdk", gradients, wedges)
+            self.assertGreater(np.linalg.det(jacobian).min(), 0)
+            np.testing.assert_allclose(s.force.sum(axis=0), [0, -9.81], atol=1e-8)
 
     def test_solid(self):
         model = profile(

@@ -1,12 +1,26 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 import numpy as np
+from scipy.spatial import cKDTree
+from shapely import Polygon, contains_xy, points
 from bookstand import project
 from bookstand.engine import build, mass
 from bookstand.profile import profile
 from bookstand.inlay import mark
-from bookstand.worker import check, stl
+from bookstand.package import BED, place
+from bookstand.packing import tangent_circles
+from bookstand.pattern import design, ellipse, ellipse_height, poisson_disk, roof_stats
+from bookstand.worker import check, spans, stl
+
+
+# Controls that came with each version of the project format.
+ADDED = {
+    3: ("pattern", "points", "distance"),
+    4: ("square", "largest", "smallest"),
+    5: ("shape",),
+}
 
 
 class TestDesign(unittest.TestCase):
@@ -24,6 +38,146 @@ class TestDesign(unittest.TestCase):
             ]:
                 with self.assertRaises(ValueError):
                     project.save(target, bad)
+
+    def test_limits(self):
+        p = dict(project.DEFAULT, height=140.0, drop=70.0)
+        self.assertIs(project.validate(p), p)
+        for bad in [dict(p, drop=70.5), dict(p, logo=1), dict(p, lean=31)]:
+            with self.assertRaises(ValueError):
+                project.validate(bad)
+
+    def test_version_1(self):
+        """Older projects keep their fixed back length, lip and logo."""
+        old = {
+            k: v
+            for k, v in project.DEFAULT.items()
+            if k not in ("height", "front", "logo", *sum(ADDED.values(), ()))
+        }
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "old.json"
+            for lean in (7, 10, 17):
+                data = dict(bookstand=1, design=dict(old, lean=lean))
+                path.write_text(json.dumps(data))
+                p = project.load(path)
+                self.assertAlmostEqual(project.back_length(p), project.BACK, delta=0.01)
+                if lean == 10:
+                    self.assertEqual(p, project.DEFAULT)
+            path.write_text(json.dumps(dict(bookstand=1, design=dict(old, rows=2))))
+            with self.assertRaises(ValueError):
+                project.load(path)
+
+    def test_version_2(self):
+        """Projects from before the pattern choice open as the grid."""
+        v4 = {k: v for k, v in project.DEFAULT.items() if k not in ADDED[5]}
+        v3 = {k: v for k, v in v4.items() if k not in ADDED[4]}
+        old = {k: v for k, v in v3.items() if k not in ADDED[3]}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "old.json"
+            path.write_text(json.dumps(dict(bookstand=2, design=dict(old, rows=12))))
+            self.assertEqual(project.load(path), dict(project.DEFAULT, rows=12))
+            v4 = dict(v4, pattern="circles", largest=20.0)
+            path.write_text(json.dumps(dict(bookstand=4, design=v4)))
+            self.assertEqual(project.load(path), {**project.DEFAULT, **v4})
+            v3 = dict(v3, pattern="poisson", distance=12.0)
+            path.write_text(json.dumps(dict(bookstand=3, design=v3)))
+            self.assertEqual(project.load(path), {**project.DEFAULT, **v3})
+            path.write_text(json.dumps(dict(bookstand=3, design=old)))
+            with self.assertRaises(ValueError):
+                project.load(path)
+        for bad in ("hexagons", ["grid"], None):
+            with self.assertRaises(ValueError):
+                project.validate(dict(project.DEFAULT, pattern=bad))
+
+    def test_poisson_disk(self):
+        """No two points are too close, and no further disc fits the frame."""
+        frame = Polygon([(0, 0), (150, 0), (170, 70), (150, 140), (0, 140)])
+        for distance in (8.5, 10.5, 16):
+            for seed in range(4):
+                pts = poisson_disk(frame, distance, np.random.default_rng(seed))
+                tree = cKDTree(pts)
+                self.assertGreaterEqual(tree.query(pts, 2)[0][:, 1].min(), distance)
+                inside = frame.buffer(-distance / 2 + 1e-9)
+                self.assertTrue(contains_xy(inside, pts).all())
+                x = np.random.default_rng(99).uniform((0, 0), (170, 140), (200000, 2))
+                x = x[contains_xy(inside, x)]
+                self.assertLess(tree.query(x)[0].max(), distance + 2e-6)
+
+    def test_tangent_circles(self):
+        """Circles touch, never overlap, and leave no gap for another one."""
+        frame = Polygon([(0, 0), (150, 0), (170, 70), (150, 140), (0, 140)])
+        for least, most in ((3, 5.5), (4, 4), (2.5, 11)):
+            c, r = tangent_circles(frame, least, most, np.random.default_rng(3))
+            self.assertTrue(r.min() > least - 2e-6 and r.max() <= most)
+            gap = np.linalg.norm(c[:, None] - c, axis=2) - r - r[:, None]
+            np.fill_diagonal(gap, np.inf)
+            border = frame.exterior.distance(points(c)) - r
+            self.assertGreater(min(gap.min(), border.min()), -1e-9)
+            touching = (gap < 1e-3).sum(axis=1) + (border < 1e-3)
+            self.assertGreaterEqual(touching.min(), 1)
+            self.assertGreater((touching >= 2).mean(), 0.95)
+            x = np.random.default_rng(9).uniform((0, 0), (170, 140), (50000, 2))
+            x = x[contains_xy(frame, x)]
+            room = np.linalg.norm(x[:, None] - c, axis=2) - r
+            room = np.minimum(room.min(axis=1), frame.exterior.distance(points(x)))
+            self.assertLess(room.max(), least + 1e-3)
+
+    def test_ellipses(self):
+        """Ellipses meet the roof target and leave a full rib where they touch."""
+        self.assertEqual(ellipse_height(9.0, 6.85, 1.15), 9)
+        web, width = 1.95, 40.0
+        height = ellipse_height(width, 6.85, 1.15)
+        self.assertGreater(height, 15)
+        ratio = (width + web) / (height + web)
+        for r, s in ((3.0, 8.9), (8.9, 8.9), (4.0, 5.0)):
+            for angle in np.linspace(0, np.pi / 2, 9):
+                # Tangent circles in the plane before it is stretched.
+                offset = (r + s) * np.array([np.cos(angle), np.sin(angle)])
+                a = ellipse(np.zeros(2), r, ratio * r, web)
+                b = ellipse(offset * [1, ratio], s, ratio * s, web)
+                self.assertGreater(a.distance(b), web - 0.02)
+                self.assertLess(roof_stats(b, slope=1.15), 6.9)
+
+    def test_full_circles(self):
+        """Large circles stay round and separate, and are flagged for their roofs."""
+        p = dict(project.DEFAULT, pattern="circles", largest=40.0, shape="circle")
+        self.assertTrue(project.long_roofs(p))
+        self.assertFalse(project.long_roofs(dict(p, shape="ellipse")))
+        self.assertFalse(project.long_roofs(dict(p, largest=9.0)))
+        model = profile(p)
+        holes = design(model)
+        body, _, outer = build(p, holes=holes)
+        for part in (body, outer):
+            check(part, 2 - 2 * len(holes))
+        self.assertGreater(max(spans(model, outer)), 8)
+
+    def test_roofs(self):
+        """A microscopic edge at the top must not split a roof in two."""
+        top = [(0, 0), (0, 5), (5, 6), (5 + 5e-7, 6), (10, 5), (10, 0)]
+        self.assertAlmostEqual(roof_stats(Polygon(top), slope=1), 10, places=4)
+
+    def test_patterns(self):
+        """Irregular openings stay separate, wide enough and printable."""
+        for change in [
+            dict(pattern="random"),
+            dict(pattern="random", points=200, web=1.6, width=100, height=120.0),
+            dict(pattern="poisson", seed=903),
+            dict(pattern="diamond"),
+            dict(pattern="diamond", square=16.5, sigma=2.0, lean=28, drop=57.5),
+            dict(pattern="circles"),
+            dict(pattern="circles", largest=20, smallest=3, width=190, logo=False),
+            dict(pattern="circles", largest=40, web=1.6, width=100, height=120.0),
+            dict(pattern="poisson", distance=8.5, width=200, lean=30, front=False),
+            dict(pattern="poisson", distance=16, height=240.0, logo=False, lloyd=4),
+        ]:
+            with self.subTest(change):
+                p = {**project.DEFAULT, "lloyd": 0, **change}
+                model = profile(p)
+                holes = design(model)
+                self.assertTrue(all(a.equals(b) for a, b in zip(holes, design(model))))
+                body, inlay, outer = build(p, holes=holes)
+                for part in (body, outer):
+                    check(part, 2 - 2 * len(holes))
+                self.assertLess(max(spans(model, outer)), 8)
 
     def test_profile(self):
         for tilt in (7, 10, 17):
@@ -47,6 +201,38 @@ class TestDesign(unittest.TestCase):
             path = Path(d) / "stand.stl"
             stl(path, outer)
             self.assertEqual(path.stat().st_size, 84 + 50 * len(outer[1]))
+
+    def test_options(self):
+        """Corners of the ranges, the optional parts and a formerly pinched logo."""
+        plain = dict(front=False)
+        for change in [
+            dict(logo=False),
+            dict(plain, width=100, height=120.0, lean=7, drop=60.0, rows=16),
+            dict(plain, width=200, height=240.0, lean=30, drop=120.0),
+            dict(width=100, height=240.0, lean=30, drop=120.0, columns=11, lloyd=0),
+            dict(width=200, height=120.0, shelf=65, lean=30, drop=0, wall=120),
+            dict(width=139, rows=10, columns=7, lloyd=0),
+        ]:
+            with self.subTest(change):
+                p = dict(project.DEFAULT, **change)
+                holes = design(profile(p))
+                body, inlay, outer = build(p, holes=holes)
+                check(body, 2 - 2 * len(holes))
+                check(outer, 2 - 2 * len(holes))
+                self.assertEqual(inlay is not None, project.has_logo(p))
+                if inlay:
+                    check(inlay, 4)
+                x, y, z = np.ptp(outer[0], axis=0)
+                self.assertAlmostEqual(y, p["height"], delta=0.6)
+                self.assertAlmostEqual(z, p["width"], places=3)
+                corner = outer[0][:, :2] + place(outer[0])
+                self.assertTrue(corner.min() > 0 and corner.max() < BED)
+
+    def test_deep_crown(self):
+        """The crown stays below 45° in the print up to 3/8 of the width."""
+        for lean in (7, 30):
+            p = dict(project.DEFAULT, width=160, lean=lean, drop=60.0)
+            self.assertLess(max(spans(profile(p), build(p)[2])), 12)
 
     def test_changed_profile(self):
         p = dict(

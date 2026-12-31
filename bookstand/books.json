@@ -1,0 +1,16 @@
+[
+  {"name": "Ghost in the Shell", "width": 145, "height": 215, "thickness": 17, "grams": 420,
+   "cover": "covers/ghost-in-the-shell.jpg"},
+  {"name": "L'arte del fumetto", "width": 202, "height": 255, "thickness": 28, "grams": 1150,
+   "cover": "covers/arte-del-fumetto.jpg"},
+  {"name": "It", "width": 140, "height": 214, "thickness": 65, "grams": 940,
+   "cover": "covers/it.jpg", "spine": "covers/it-spine.jpg"},
+  {"name": "Gente di Piombino", "width": 290, "height": 330, "thickness": 30, "grams": 2500,
+   "cover": "covers/gente-di-piombino.jpg"},
+  {"name": "L'insostenibile leggerezza dell'essere", "width": 126, "height": 197, "thickness": 21,
+   "grams": 340, "cover": "covers/insostenibile-leggerezza.jpg"},
+  {"name": "Le guerre di Lucas, Episodio II", "width": 197, "height": 267, "thickness": 22,
+   "grams": 925, "cover": "covers/guerre-di-lucas-2.jpg"},
+  {"name": "Allegro ma non troppo", "width": 110, "height": 175, "thickness": 7, "grams": 90,
+   "cover": "covers/allegro-ma-non-troppo.jpg"}
+]

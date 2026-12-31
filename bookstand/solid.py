@@ -4,8 +4,10 @@ from functools import cache
 from dataclasses import dataclass
 import numpy as np
 import gmsh
-from .profile import CONTACT_WIDTH, contacts, sculpt
+from .contact import contact_limits, contact_width, contacts, corner, pressure, rest
+from .profile import sculpt
 from .inlay import raise_lip
+from .project import has_logo
 from .surface import rim_mapping
 
 
@@ -21,7 +23,7 @@ class Solid:
     mid: int
 
 
-def triangulate(model, holes, h, contact):
+def triangulate(model, holes, h, contact, book=None):
     breaks, width = model.breaks, model.width
     gmsh.initialize([])
     gmsh.option.setNumber("General.Terminal", 0)
@@ -49,7 +51,8 @@ def triangulate(model, holes, h, contact):
             ]
         )
 
-    cuts = np.sort(np.r_[breaks, contact, breaks[3] - min(20, model.p["shelf"] - 10)])
+    # The shelf area starts on a mesh line. The back area follows whole triangles.
+    cuts = np.unique(np.r_[breaks, contact, contacts(model, book)[0][0]])
     for a, b in zip(cuts, cuts[1:]):
         loops = [loop([(a, 0), (b, 0), (b, width), (a, width)])]
         for poly in holes:
@@ -73,6 +76,53 @@ def triangulate(model, holes, h, contact):
     return uv, tri, len(corners)
 
 
+def shape_gradients():
+    """Gradients of the C3D15 shape functions at the nine integration points."""
+    result = []
+    for z in (-np.sqrt(0.6), 0, np.sqrt(0.6)):
+        for r, s in [(1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3)]:
+            L = np.array([1 - r - s, r, s])
+            dL = np.array([[-1, -1], [1, 0], [0, 1]])
+            i, j = [0, 1, 2], [1, 2, 0]
+            edge = 2 * (dL[i] * L[j, None] + dL[j] * L[i, None])
+            quad = L * (2 * L - 1)
+            dquad = dL * (4 * L - 1)[:, None]
+            lens = 1 - z * z
+            corners = [
+                np.c_[(dquad * (1 + e * z) - dL * lens) / 2, quad * e / 2 + L * z]
+                for e in (-1, 1)
+            ]
+            mids = [np.c_[edge * (1 + e * z), 2 * L[i] * L[j] * e] for e in (-1, 1)]
+            result.append(np.vstack([*corners, *mids, np.c_[dL * lens, -2 * z * L]]))
+    return np.array(result)
+
+
+def untangle(xyz, plain, elements):
+    """Fade the rim rounding where it folds a wedge that the solver would reject.
+
+    Deep crowns leave openings with tight corners in the developed sheet. The
+    plain positions are those of the same nodes without rounding.
+    """
+    gradients = shape_gradients()
+
+    def inverted(w):
+        jacobian = np.einsum("pnd,enk->epdk", gradients, xyz[w].astype(float))
+        return (np.linalg.det(jacobian) <= 0).any(axis=1)
+
+    bad = np.flatnonzero(inverted(elements))
+    for _ in range(20):
+        if not len(bad):
+            return
+        nodes = np.unique(elements[bad])
+        xyz[nodes] = (xyz[nodes] + plain[nodes]) / 2
+        # Moving a shared node can affect its neighbours.
+        near = np.flatnonzero(np.isin(elements, nodes).any(axis=1))
+        bad = near[inverted(elements[near])]
+    raise ValueError(
+        "The FEM mesh folds. Try a different mesh size or a smaller crown drop."
+    )
+
+
 def boundary(tri, N, K, layers):
     # Subdivide boundary quadratic triangles and eight-node side quads.
     top = tri[:, [[0, 3, 5], [1, 4, 3], [2, 5, 4], [3, 4, 5]]].reshape(-1, 3)
@@ -93,11 +143,54 @@ def boundary(tri, N, K, layers):
     return np.vstack(faces)
 
 
-def make_solid(model, holes, h, layers, kg):
+def book_load(model, book, kg, uv, tri, area, nodes):
+    """Nodal forces with the total and the moments of the weight at the book's centre."""
+    force = np.zeros((len(nodes), 2))
+    cent = uv[tri].mean(axis=1)
+    origin = corner(model)
+    for (a, b, axis), along, at in zip(
+        contacts(model, book), [-model.n, model.u], rest(model, book)
+    ):
+        low, high = contact_limits(model, a, b, cent[:, 1], book)
+        use = (
+            (cent[:, 0] >= low)
+            & (cent[:, 0] <= high)
+            & (abs(cent[:, 1] - model.width / 2) <= contact_width(model, book) / 2)
+        )
+        share = np.bincount(tri[use].ravel(), np.repeat(area[use], 3), len(nodes))
+        ids = np.flatnonzero(share)
+        # Use the finished positions, so that the moments hold in the solver.
+        points = np.c_[(nodes[ids, :2] - origin) @ along, nodes[ids, 2]]
+        part = np.maximum(pressure(points, share[ids], [at, model.width / 2]), 0)
+        force[ids] -= 9.81 * kg * axis * axis[1] * (part * share[ids])[:, None]
+    return force
+
+
+def generic_load(model, kg, uv, tri, area):
+    """Even load on the strips of experiment 06, whatever the book."""
+    force = np.zeros((tri.max() + 1, 2))
+    cent = uv[tri].mean(axis=1)
+    for a, b, axis in contacts(model):
+        low, high = contact_limits(model, a, b, cent[:, 1])
+        use = (
+            (cent[:, 0] >= low)
+            & (cent[:, 0] <= high)
+            & (abs(cent[:, 1] - model.width / 2) <= contact_width(model) / 2)
+        )
+        np.add.at(
+            force,
+            tri[use],
+            -9.81 * kg * axis * axis[1] * area[use, None, None] / (3 * area[use].sum()),
+        )
+    return force
+
+
+def make_solid(model, holes, h, layers, kg, book=None):
+    """Solid mesh loaded by a book, or by the generic load of experiment 06."""
     breaks = model.breaks
     contact = breaks[3] + model.bend * np.radians(model.p["lean"])
     try:
-        uv, tri, K = triangulate(model, holes, h, contact)
+        uv, tri, K = triangulate(model, holes, h, contact, book)
     finally:
         if gmsh.isInitialized():
             gmsh.finalize()
@@ -116,31 +209,26 @@ def make_solid(model, holes, h, layers, kg):
             ]
         )
     coords = rim_mapping(model, holes)
-    xyz = sculpt(
-        model,
-        np.vstack(
-            [coords(uv[:k], np.full(k, f), model.p["rounding"]) for f, k in sections]
-        ),
-    )
-    raise_lip(model, xyz)
-    # Distribute the book weight across the shelf and back in reference coordinates.
+
+    def place(rounding):
+        sheet = [coords(uv[:k], np.full(k, f), rounding) for f, k in sections]
+        xyz = sculpt(model, np.vstack(sheet))
+        if has_logo(model.p):
+            raise_lip(model, xyz)
+        return xyz
+
+    xyz = place(model.p["rounding"])
+    untangle(xyz, place(0), elements)
+    # Distribute the book weight across the shelf and back.
     v = uv[c]
-    cent = v.mean(axis=1)
     area = np.linalg.det(v[:, 1:] - v[:, :1]) / 2
     if area.min() <= 0:
         raise ValueError("Inverted panel triangle")
-    force = np.zeros((K, 2))
-    for a, b, axis in contacts(model):
-        use = (
-            (cent[:, 0] >= a)
-            & (cent[:, 0] <= b)
-            & (abs(cent[:, 1] - model.width / 2) <= CONTACT_WIDTH / 2)
-        )
-        np.add.at(
-            force,
-            c[use],
-            -9.81 * kg * axis * axis[1] * area[use, None, None] / (3 * area[use].sum()),
-        )
+    if book is None:
+        force = generic_load(model, kg, uv, c, area)
+    else:
+        middle = slice(2 * N, 2 * N + K)
+        force = book_load(model, book, kg, uv, c, area, xyz[middle].astype(float))
     if not np.allclose(force.sum(axis=0), [0, -9.81 * kg]):
         raise ValueError("Load mismatch")
     front = np.flatnonzero(abs(uv[:K, 0] - contact) < 1e-6)

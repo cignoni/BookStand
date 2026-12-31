@@ -1,5 +1,6 @@
 """Desktop editor. UI and VTK live on the main thread, geometry in a QProcess."""
 
+from dataclasses import asdict
 import json
 import sys
 import shutil
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QDoubleSpinBox,
     QSpinBox,
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QVBoxLayout,
@@ -27,7 +29,10 @@ from PySide6.QtWidgets import (
 )
 from . import project
 from .analysis import Analysis
-from .book import caption
+from .book import caption, illustration
+from .contact import rest, tips
+from .help import InfoButton, info
+from .picture import Picture
 from .profile import profile
 from .viewer import Viewer, field
 
@@ -72,10 +77,27 @@ class Studio(QMainWindow):
         title.setObjectName("brand")
         self.openbutton = button("Open…", self.open_project)
         self.savebutton = button("Save as…", self.save_project)
+        self.renderbutton = button("Render", self.render_view)
+        self.renderbutton.setToolTip(
+            info(
+                "Render",
+                "Makes a photorealistic picture of the current view, with the book if it is shown. "
+                "It can take from seconds to several minutes, depending on the computer.",
+            )
+        )
+        self.renderbutton.setEnabled(False)
         self.exportbutton = button("Export print…", self.export)
         self.exportbutton.setObjectName("primary")
         self.exportbutton.setEnabled(False)
-        row(layout, title, None, self.openbutton, self.savebutton, self.exportbutton)
+        row(
+            layout,
+            title,
+            None,
+            self.openbutton,
+            self.savebutton,
+            self.renderbutton,
+            self.exportbutton,
+        )
         body = QHBoxLayout()
         layout.addLayout(body, 1)
         panel = QFrame()
@@ -93,7 +115,10 @@ class Studio(QMainWindow):
         left.addWidget(self.tabs, 1)
         self.inputs = {}
         groups = {}
-        for group, key, name, d, lo, hi, step, unit in project.CONTROLS:
+        self.labels = {}
+        self.about = {}
+        self.ranges = {}
+        for group, key, name, d, lo, hi, step, unit, text in project.CONTROLS:
             if group not in groups:
                 page = QWidget()
                 self.tabs.addTab(page, group)
@@ -101,6 +126,34 @@ class Studio(QMainWindow):
                 groups[group].setContentsMargins(2, 9, 2, 3)
                 groups[group].setSpacing(3)
             box = groups[group]
+            label = QLabel(name)
+            label.setToolTip(info(name, text))
+            if type(d) is bool:
+                check = QCheckBox()
+                check.setObjectName(key)
+                check.setAccessibleName(name)
+                check.setToolTip(info(name, text))
+                check.setChecked(d)
+                check.toggled.connect(self.switched)
+                self.inputs[key] = check
+                self.labels[key] = [label]
+                row(box, label, InfoButton(name, text), None, check)
+                continue
+            if type(d) is str:
+                choice = QComboBox()
+                for value, title in lo.items():
+                    choice.addItem(title, value)
+                choice.setObjectName(key)
+                choice.setAccessibleName(name)
+                choice.setToolTip(info(name, text))
+                choice.setCurrentIndex(choice.findData(d))
+                choice.currentIndexChanged.connect(self.repattern)
+                self.inputs[key] = choice
+                self.labels[key] = [label]
+                self.about[key] = InfoButton(name, text)
+                row(box, label, self.about[key], None, choice)
+                continue
+            hi = project.maximum(project.DEFAULT, hi)
             spin = QSpinBox() if isinstance(d, int) else QDoubleSpinBox()
             spin.setRange(lo, hi)
             spin.setSingleStep(step)
@@ -121,7 +174,12 @@ class Studio(QMainWindow):
                 )
             )
             self.inputs[key] = spin
-            row(box, QLabel(name), None, spin)
+            for w in (spin, slider):
+                w.setToolTip(info(name, text))
+            self.labels[key] = [label, slider]
+            self.about[key] = InfoButton(name, text)
+            self.ranges[key] = slider
+            row(box, label, self.about[key], None, spin)
             box.addWidget(slider)
         for group in groups.values():
             group.addStretch()
@@ -154,6 +212,10 @@ class Studio(QMainWindow):
         self.book = button("Book", self.show_book)
         self.book.setCheckable(True)
         self.book.setToolTip("Show a book and the areas loaded in the FEM")
+        self.through = button("See-through", self.show_book)
+        self.through.setCheckable(True)
+        self.through.setToolTip("Look through the book at the areas it loads")
+        self.through.hide()
         row(
             right,
             self.scene,
@@ -162,6 +224,7 @@ class Studio(QMainWindow):
             None,
             self.camera,
             self.book,
+            self.through,
             self.wire,
             button("Fit", self.orient),
         )
@@ -183,6 +246,7 @@ class Studio(QMainWindow):
         right.addWidget(self.inspect)
         self.inspect.hide()
         self.legend = QLabel()
+        self.legend.setWordWrap(True)
         right.addWidget(self.legend)
         self.legend.hide()
         self.metrics = QLabel("Building the first preview…")
@@ -198,15 +262,85 @@ class Studio(QMainWindow):
         self.cancelbutton = button("Cancel", self.cancel)
         row(layout, self.progress, self.status, None, self.cancelbutton)
         self.applying = False
-        self.changed()
+        self.pattern = project.DEFAULT["pattern"]
+        self.passes = project.DEFAULT["lloyd"]
+        self.repattern()
+        self.switched()
 
     def parameters(self):
-        return {key: spin.value() for key, spin in self.inputs.items()}
+        p = {}
+        for key, w in self.inputs.items():
+            if isinstance(w, QCheckBox):
+                p[key] = w.isChecked()
+            elif isinstance(w, QComboBox):
+                p[key] = w.currentData()
+            else:
+                p[key] = w.value()
+        return p
+
+    def limit(self):
+        """Update the maxima that depend on other controls."""
+        p = self.parameters()
+        for _, key, _, _, lo, hi, step, *_ in project.CONTROLS:
+            if callable(hi):
+                slider, top = self.ranges[key], hi(p)
+                slider.blockSignals(True)
+                slider.setRange(0, int((top - lo) / step))
+                slider.setValue(round((self.inputs[key].value() - lo) / step))
+                slider.blockSignals(False)
+                self.inputs[key].setMaximum(top)
+
+    def switched(self):
+        """Disable the controls of a part that is off."""
+        p = self.parameters()
+        for on, keys in [
+            (p["front"], ["lip", "logo"]),
+            (project.has_logo(p), ["stroke", "depth"]),
+        ]:
+            for key in keys:
+                for w in [self.inputs[key], *self.labels[key]]:
+                    w.setEnabled(on)
+        item = self.camera.model().item(self.camera.findText("Logo"))
+        item.setEnabled(project.has_logo(p))
+        if not item.isEnabled() and self.camera.currentText() == "Logo":
+            self.camera.setCurrentIndex(0)
+        if not self.applying:
+            self.changed()
+
+    def repattern(self):
+        """Show the controls of the chosen pattern only."""
+        pattern = self.inputs["pattern"].currentData()
+        used = project.PATTERN_KEYS[pattern]
+        for key in set().union(*project.PATTERN_KEYS.values()):
+            for w in [self.inputs[key], self.about[key], *self.labels[key]]:
+                w.setVisible(key in used)
+        if not self.applying:
+            # Lloyd passes would turn irregular points into an even layout, so
+            # they start at 0. The grid gets its own number back.
+            lloyd = self.inputs["lloyd"]
+            before, self.pattern = self.pattern, pattern
+            self.applying = True
+            if before == "grid" != pattern:
+                self.passes = lloyd.value()
+                lloyd.setValue(0)
+            elif pattern == "grid" != before:
+                lloyd.setValue(self.passes)
+            self.applying = False
+            self.changed()
 
     def apply(self, p):
         self.applying = True
-        for key, x in p.items():
-            self.inputs[key].setValue(x)
+        # Controls come in order, so limits are up to date before they are used.
+        for key in self.inputs:
+            w = self.inputs[key]
+            if isinstance(w, QCheckBox):
+                w.setChecked(p[key])
+            elif isinstance(w, QComboBox):
+                w.setCurrentIndex(w.findData(p[key]))
+            else:
+                w.setValue(p[key])
+        self.pattern = p["pattern"]
+        self.passes = project.DEFAULT["lloyd"]
         self.applying = False
         self.changed()
 
@@ -214,6 +348,8 @@ class Studio(QMainWindow):
         slider.blockSignals(True)
         slider.setValue(value)
         slider.blockSignals(False)
+        if slider is self.ranges.get("height"):
+            self.limit()
         if not self.applying:
             self.changed()
 
@@ -227,23 +363,33 @@ class Studio(QMainWindow):
             if p == project.DEFAULT
             else "18   /   Custom variation"
         )
+        count = project.openings(p)
         self.count.setText(
-            f"{2 * p['rows'] * p['columns']} openings    ·    2 materials"
+            (f"{count} openings" if count else "Placing openings…")
+            + f"    ·    {self.materials(p)}"
         )
         self.scene.setCurrentIndex(0)
         self.analysis.reopen.setEnabled(False)
         self.analysis.run.setEnabled(False)
         self.exportbutton.setEnabled(False)
+        self.renderbutton.setEnabled(False)
         self.status.setText("Updating preview…")
         self.metrics.setText("Preview pending   ·   Previous geometry remains visible")
         self.timer.start()
 
-    def start(self, target=None, analysis=False):
+    def materials(self, p):
+        text = "2 materials" if project.has_logo(p) else "1 material"
+        return text + "    ·    long roofs" * project.long_roofs(p)
+
+    def start(self, target=None, analysis=False, view=None):
         self.timer.stop()
         self.target = target
         self.mode = target.suffix[1:].lower() if target else "preview"
         if analysis:
             self.mode = "fem"
+        if view:
+            self.mode = "render"
+            (self.folder / "view.json").write_text(json.dumps(view))
         folder = self.analysis.folder if analysis else self.folder
         self.submitted = self.parameters()
         project.save(folder / "design.json", self.submitted)
@@ -258,28 +404,32 @@ class Studio(QMainWindow):
             "Starting FEM…"
             if analysis
             else "Preparing full resolution…"
-            if target
+            if target or view
             else "Generating preview…"
         )
         process.start(
             sys.executable,
             ["-u", "-m", "bookstand.fem", str(folder)]
             if analysis
+            else ["-u", "-m", "bookstand.render", str(folder)]
+            if view
             else ["-u", "-m", "bookstand.worker", str(folder), self.mode],
         )
 
     def busy(self, flag):
         self.progress.setVisible(flag)
         self.cancelbutton.setVisible(flag)
-        self.analysis.run.setEnabled(not flag and self.last == self.parameters())
-        self.analysis.reopen.setEnabled(self.analysis.run.isEnabled())
+        # First, because the FEM buttons report as disabled while their tab is.
         for w in [self.tabs, self.resetbutton, self.openbutton]:
             w.setEnabled(not (flag and self.mode != "preview"))
-        self.exportbutton.setEnabled(
-            not flag
-            and self.last == self.parameters()
-            and self.scene.currentIndex() == 0
-        )
+        self.analysis.run.setEnabled(not flag and self.last == self.parameters())
+        self.analysis.reopen.setEnabled(self.analysis.run.isEnabled())
+        for w in [self.exportbutton, self.renderbutton]:
+            w.setEnabled(
+                not flag
+                and self.last == self.parameters()
+                and self.scene.currentIndex() == 0
+            )
 
     def message(self, process):
         if process == self.job:
@@ -332,7 +482,11 @@ class Studio(QMainWindow):
                     "FEM complete    ·    Select a support case above the viewport"
                 )
                 return
-            info = json.loads((self.folder / "info.json").read_text())
+            if self.mode == "render":
+                Picture(self, self.folder / "render.png").show()
+                self.status.setText("Render complete")
+                return
+            report = json.loads((self.folder / "info.json").read_text())
             if self.target:
                 src = self.folder / ("model." + self.mode)
                 with tempfile.NamedTemporaryFile(
@@ -341,34 +495,57 @@ class Studio(QMainWindow):
                     with src.open("rb") as stream:
                         shutil.copyfileobj(stream, tmp)
                 Path(tmp.name).replace(self.target)
-                a, b = info["spans"]
+                a, b = report["spans"]
                 self.status.setText(
-                    f"Exported {self.target.name}    ·    {info['grams']:.2f} g    ·    Roofs {a:.2f} / {b:.2f} mm"
+                    f"Exported {self.target.name}    ·    {report['grams']:.2f} g    ·    Roofs {a:.2f} / {b:.2f} mm"
                 )
                 if max(a, b) > 8:
                     QMessageBox.warning(
                         self,
                         "Check bridges",
-                        "Saved, but the model exceeds the 8 mm roof limit. Check slicing before printing.",
+                        "Saved, but the model exceeds the 8 mm roof limit. Check slicing before printing, or lower the crown drop if it is above 3/8 of the width."
+                        + " Full circles this large need supports or may sag. Ellipses avoid it."
+                        * project.long_roofs(self.submitted),
                     )
             else:
                 with np.load(self.folder / "mesh.npz") as data:
                     self.view.parts = [
                         pv.PolyData.from_regular_faces(data[v], data[f])
                         for v, f in [("v", "f"), ("a", "t")]
+                        if v in data
                     ]
                 self.view.model = profile(self.submitted)
                 first = self.last is None
                 self.last = self.submitted
-                self.info = info
+                self.info = report
+                asked = project.openings(self.last)
+                made = report["openings"]
+                self.count.setText(
+                    (
+                        f"{made} of {asked} openings fit"
+                        if asked and made < asked
+                        else f"{made} openings"
+                    )
+                    + f"    ·    {self.materials(self.last)}"
+                )
                 if self.scene.currentIndex() == 0:
                     self.draw(reset=first)
+                    # Keep the chosen direction, but follow a large change of size.
+                    size = np.array(report["size"])
+                    if first:
+                        self.framed = size
+                    elif np.abs(size / self.framed - 1).max() > 0.12:
+                        self.framed = size
+                        if self.camera.currentText() != "Logo":
+                            self.view.fit()
                 self.status.setText(
                     "Ready    ·    Drag to orbit   /   Shift + drag to pan   /   Scroll to zoom"
                 )
         except Exception as error:
             self.status.setText(
-                "Export failed"
+                "Render failed"
+                if self.mode == "render"
+                else "Export failed"
                 if self.target
                 else "Update failed   ·   Try a different parameter combination"
             )
@@ -377,6 +554,8 @@ class Studio(QMainWindow):
             if self.mode == "fem":
                 self.status.setText("FEM failed   ·   Open the run folder for logs")
                 QMessageBox.warning(self, "FEM failed", str(error))
+            elif self.mode == "render":
+                QMessageBox.warning(self, "Render failed", str(error))
             elif self.target:
                 QMessageBox.warning(self, "Export failed", str(error))
         finally:
@@ -391,9 +570,27 @@ class Studio(QMainWindow):
 
     def show_book(self):
         self.view.book = self.book.isChecked()
+        self.view.clear_book = self.through.isChecked()
+        self.show_through()
         if self.view.parts:
             self.draw()
             self.view.fit()
+
+    def show_through(self):
+        """The illustration of the generic load is always see-through."""
+        self.through.setVisible(
+            self.book.isChecked()
+            and self.scene.currentIndex() == 0
+            and self.analysis.book() is not None
+        )
+
+    def show_load(self):
+        """Update the displayed book after a change in the FEM tab."""
+        if self.scene.currentIndex() == 0:
+            if self.book.isChecked():
+                self.show_book()
+            else:
+                self.show_through()
 
     def draw(self, *_, reset=False):
         self.view.edges = self.wire.isChecked()
@@ -403,7 +600,18 @@ class Studio(QMainWindow):
         if mesh is None:
             if not self.view.parts:
                 return
-            self.legend.setText(caption(self.view.model))
+            self.view.load = self.analysis.book()
+            text = caption(self.view.model, self.view.load, self.analysis.mass.value())
+            if self.view.load:
+                try:
+                    rest(self.view.model, self.view.load)
+                    if tips(self.view.model, self.view.load):
+                        text = "Tips forward, use more tilt    /    " + text
+                    if self.view.clear_book:
+                        text = "Orange    /    " + text
+                except ValueError as error:
+                    text = str(error)
+            self.legend.setText(text)
             if self.last == self.parameters():
                 size = " × ".join(f"{x:.1f}" for x in self.info["size"])
                 self.metrics.setText(
@@ -428,6 +636,7 @@ class Studio(QMainWindow):
             return
         self.inspect.setVisible(bool(path))
         self.book.setVisible(not path)
+        self.show_through()
         self.warp.blockSignals(True)
         self.warp.setValue(0)
         self.warp.setVisible(bool(path) and "U" in self.view.reference.array_names)
@@ -438,9 +647,8 @@ class Studio(QMainWindow):
         self.units.setVisible(bool(path))
         self.units.setEnabled(bool(path) and "mm" in self.view.reference.array_names)
         self.units.blockSignals(False)
-        self.exportbutton.setEnabled(
-            not path and self.last == self.parameters() and not self.job
-        )
+        for w in [self.exportbutton, self.renderbutton]:
+            w.setEnabled(not path and self.last == self.parameters() and not self.job)
         if path and self.camera.currentText() == "Logo":
             self.camera.setCurrentIndex(0)
         self.draw(reset=True)
@@ -473,12 +681,28 @@ class Studio(QMainWindow):
             except OSError as error:
                 QMessageBox.warning(self, "Save failed", str(error))
 
+    def render_view(self):
+        view = self.view
+        camera = view.camera
+        shown = (view.load or illustration(view.model)) if view.book else None
+        self.start(
+            view=dict(
+                position=camera.position,
+                target=camera.focal_point,
+                up=camera.up,
+                height=2 * camera.parallel_scale,
+                aspect=view.interactor.width() / view.interactor.height(),
+                book=asdict(shown) if shown else None,
+            )
+        )
+
     def export(self):
         name, fmt = QFileDialog.getSaveFileName(
             self,
             "Export full resolution",
             "Falesiana",
-            "Two materials (*.3mf);;Single solid (*.stl)",
+            ("Two materials" if project.has_logo(self.parameters()) else "One material")
+            + " (*.3mf);;Single solid (*.stl)",
         )
         if name:
             path = Path(name)

@@ -46,6 +46,8 @@ class Viewer(QtInteractor):
         self.parts = []
         self.model = None
         self.book = False
+        self.load = None
+        self.clear_book = False
         self.reference = None
         self.edges = False
         self.direction = "Upright"
@@ -112,9 +114,12 @@ class Viewer(QtInteractor):
         self.render()
 
     def add_book(self):
-        for (*_, normal), patch in zip(
-            book.contacts(self.model), book.areas(self.model, self.parts[0])
-        ):
+        try:
+            patches = book.areas(self.model, self.parts[0], self.load)
+        except ValueError:
+            # The book does not fit, which the legend explains.
+            patches = []
+        for (*_, normal), patch in zip(book.contacts(self.model, self.load), patches):
             # Lift the overlay slightly to keep it in front of the same surface.
             self.add_mesh(
                 patch.translate([*(0.15 * normal), 0]),
@@ -122,8 +127,14 @@ class Viewer(QtInteractor):
                 ambient=0.5,
                 render=False,
             )
-        solid = book.solid(self.model)
-        self.add_mesh(solid, color="#8a6f5a", opacity=0.22, render=False)
+        solid = book.solid(self.model, self.load)
+        if self.load and not self.clear_book:
+            self.add_mesh(solid, color="#efe7d6", ambient=0.35, render=False)
+            for page, picture in book.covers(self.model, self.load):
+                look = dict(texture=picture) if picture else dict(color="#8a6f5a")
+                self.add_mesh(page, lighting=False, render=False, **look)
+        else:
+            self.add_mesh(solid, color="#8a6f5a", opacity=0.22, render=False)
         self.add_mesh(
             solid.extract_feature_edges(60),
             color="#5b4636",

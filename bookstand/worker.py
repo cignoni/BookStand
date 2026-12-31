@@ -9,6 +9,7 @@ from scipy.sparse.csgraph import connected_components
 from .engine import build, mass
 from .profile import profile
 from .package import package
+from .pattern import design
 from .project import load
 
 
@@ -89,19 +90,26 @@ def stl(path, part):
 
 def run(folder, mode):
     p = load(folder / "design.json")
-    body, accent, outer = build(p, mode == "preview")
+    print("Relaxing Voronoi sites")
+    holes = design(profile(p))
+    body, accent, outer = build(p, mode == "preview", holes=holes)
     info = dict(
-        grams=mass(*outer), size=np.ptp(outer[0], axis=0).tolist(), faces=len(outer[1])
+        openings=len(holes),
+        grams=mass(*outer),
+        size=np.ptp(outer[0], axis=0).tolist(),
+        faces=len(outer[1]),
     )
     if mode == "preview":
-        np.savez(folder / "mesh.npz", v=body[0], f=body[1], a=accent[0], t=accent[1])
+        inlay = dict(a=accent[0], t=accent[1]) if accent else {}
+        np.savez(folder / "mesh.npz", v=body[0], f=body[1], **inlay)
     else:
         print("Checking surfaces and both print directions")
-        euler = 2 - 4 * p["rows"] * p["columns"]
+        euler = 2 - 2 * len(holes)
         check(outer, euler)
         if mode == "3mf":
             check(body, euler)
-            check(accent, 4)
+            if accent:
+                check(accent, 4)
         info["spans"] = spans(profile(p), outer)
         print("Writing print geometry")
         if mode == "3mf":

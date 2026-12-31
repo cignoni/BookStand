@@ -1,24 +1,50 @@
 """Symmetric curved Voronoi openings on both physical panels."""
 
+from .packing import tangent_circles
 from .profile import sag
 from shapely.affinity import scale
 import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.ndimage import gaussian_filter1d
-from shapely import Polygon, MultiPoint, voronoi_polygons, intersection
+from shapely import (
+    Polygon,
+    MultiPoint,
+    box,
+    contains_xy,
+    voronoi_polygons,
+    intersection,
+)
+
+
+# Least spacing between rows, in mm.
+PITCH = 7
+# Least width of an opening in the patterns other than the grid, in mm.
+LEAST = 3
+# Height of the diamonds over their width. Sides at exactly 45° would join the
+# roofs of the print, these are near 47°.
+DIAMOND = 0.94
 
 
 def flip(p, z):
     return scale(p, yfact=-1, origin=(0, z))
 
 
-def roof_stats(p):
+def roof_stats(p, slope=None):
+    """Longest nearly flat run across the roof of an opening.
+
+    With a slope, only steeper edges count as walls, and the microscopic hull
+    edges that can split a roof in two are skipped. The grid keeps the plain 45°
+    measure, so that saved designs rebuild unchanged.
+    """
     # Traverse clockwise so the opening roof runs left to right.
     v = np.array(p.exterior.coords)
     if p.exterior.is_ccw:
         v = v[::-1]
-    dx, dz = np.diff(v, axis=0).T
-    bad = dx > abs(dz) + 1e-6
+    edges = np.diff(v, axis=0)
+    if slope:
+        edges = edges[np.linalg.norm(edges, axis=1) > 1e-4]
+    dx, dz = edges.T
+    bad = (slope or 1) * dx > abs(dz) + 1e-6
     runs = np.split(
         np.roll(dx * bad, -np.argmin(bad)), np.where(~np.roll(bad, -np.argmin(bad)))[0]
     )
@@ -35,6 +61,67 @@ def round_loop(p, z, sigma):
     return MultiPoint(np.vstack([xy, xy * [1, -1] + [0, 2 * z]])).convex_hull
 
 
+def uniform(area, count, rng):
+    """Independent, uniformly distributed points in a polygon."""
+    a, b, c, d = area.bounds
+    pts = np.empty((0, 2))
+    while len(pts) < count:
+        new = rng.uniform((a, b), (c, d), (2 * count, 2))
+        pts = np.vstack([pts, new[contains_xy(area, new)]])
+    return pts[:count]
+
+
+def voronoi(pts, area):
+    """Voronoi cells of the points, in their order and clipped to a polygon."""
+    return intersection(
+        voronoi_polygons(MultiPoint(pts), extend_to=area, ordered=True).geoms, area
+    )
+
+
+def poisson_disk(frame, distance, rng):
+    """Maximal Poisson-disk sample whose discs of half the distance fit the frame.
+
+    Darts are thrown until gaps are rare. Then the farthest points of the clipped
+    Voronoi cells, which are always vertices, either fill a gap or prove that no
+    further point fits.
+    """
+    area = frame.buffer(-distance / 2)
+    darts = uniform(area, int(4 * area.area), rng)
+    chosen = []
+    while len(darts):
+        chosen.append(darts[0])
+        darts = darts[np.linalg.norm(darts - darts[0], axis=1) >= distance]
+    pts = np.array(chosen)
+    while True:
+        corners = [np.array(q.exterior.coords) for q in voronoi(pts, area)]
+        reach = [np.linalg.norm(v - x, axis=1) for v, x in zip(corners, pts)]
+        i = np.argmax([r.max() for r in reach])
+        if reach[i].max() < distance + 1e-6:
+            return pts
+        pts = np.vstack([pts, corners[i][reach[i].argmax()]])
+
+
+def ellipse_height(width, target, slope):
+    """Height in use of an ellipse whose roof in the print just meets the target.
+
+    The stand is printed on its side, so the width of an opening is upright there.
+    The roof is the part flatter than the slope. Small ellipses are full circles.
+    """
+    s, t, b = slope**2, target**2, width / 2
+    a = np.sqrt((t * s + np.sqrt((t * s) ** 2 + 16 * s * t * b**2)) / (8 * s))
+    return min(width, 2 * a)
+
+
+def ellipse(centre, height, width, web):
+    """Ellipse that leaves half a rib inside a larger one of the given half axes."""
+    angle = np.linspace(0, 2 * np.pi, 256, endpoint=False)
+    c, s = np.cos(angle), np.sin(angle)
+    a, b = height - web / 2, width - web / 2
+    # Shorter half axes alone would leave slightly thinner ribs at an angle.
+    fit = (np.hypot(height * c, width * s) - web / 2) / np.hypot(a * c, b * s)
+    return Polygon(centre + min(1, fit.min()) * np.c_[a * c, b * s])
+
+
 def design(model):
     p = model.p
     ROWS, ACROSS = p["rows"], p["columns"]
@@ -43,25 +130,66 @@ def design(model):
         (model.breaks[4], model.breaks[5], 1, None),
         (model.breaks[7], model.breaks[6], -1, None),
     ]
-    back = model.unit(90 + model.rear)
-    bis = -(model.u + back)
-    bis /= np.linalg.norm(bis)
-    gain = (bis @ model.u) / (-bis[1] - bis @ model.n)
+    gain, blend = model.slide, model.blend
+
+    regular = p["pattern"] == "grid"
+    # Long sides of uneven cells near 45° extend a roof once the rims are rounded,
+    # so slopes up to 49° count there. The sides of diamonds are near 47°,
+    # and strong smoothing flattens them at the tips.
+    slope = dict(grid=None, diamond=1.045).get(p["pattern"], 1.15)
 
     def warp(xy, reverse=False):
         x, z = xy.T
         sign = np.where(x < model.breaks[5] + 10, 1, -1)
         tangent = np.where(sign == 1, model.breaks[5], model.breaks[6])
-        ratio = 1 + gain * sag(model, z, CROWN_DROP) / 78
+        ratio = 1 + gain * sag(model, z, CROWN_DROP) / blend
         return np.c_[
             x
             + sign
-            * np.maximum(0, (x - tangent) * sign + 78)
+            * np.maximum(0, (x - tangent) * sign + blend)
             * ((1 / ratio if reverse else ratio) - 1),
             z,
         ]
 
-    def cells(spec):
+    def grid(spec):
+        foot, top, sign, _ = spec
+        seeds = []
+        full = abs(top - foot) - 10
+        for i in range(ROWS):
+            for j in range(ACROSS):
+                h = 4 + (model.width - 8) * (j + 0.5 + (-1) ** i * 0.23) / ACROSS
+                height = full + gain * sag(model, h, CROWN_DROP)
+                # Short columns get fewer rows, so that openings stay printable.
+                rows = min(
+                    ROWS,
+                    int(np.ceil(ROWS * height / (0.75 * full))),
+                    int(height / PITCH),
+                )
+                if i < rows:
+                    x = foot + sign * (5 + (i + 0.5) * height / rows)
+                    seeds.append((x, h))
+        return np.array(seeds) + np.random.default_rng(p["seed"] + sign).uniform(
+            -1.35, 1.35, (len(seeds), 2)
+        )
+
+    def diamonds(frame, foot, sign):
+        """Squares standing on a corner, a whole number across the stand."""
+        across = model.width - 8
+        half = across / round(across / (p["square"] * np.sqrt(2))) / 2
+        tall = DIAMOND * half
+        # Rows and columns of corners. Centres are where their sum is odd.
+        i, j = np.indices((int(model.breaks[-1] / tall), round(across / half) + 1))
+        odd = (i + j) % 2 == 1
+        x, z = foot + sign * (5 + tall * i[odd]), 4 + half * j[odd]
+        squares = [
+            Polygon([(a - tall, b), (a, b - half), (a + tall, b), (a, b + half)])
+            for a, b in zip(x, z)
+        ]
+        clipped = intersection(squares, frame)
+        return [q for q in clipped if q.geom_type == "Polygon" and not q.is_empty]
+
+    def shapes(spec):
+        """Openings of one panel before the roofs are checked, and their axes."""
         foot, top, sign, _ = spec
         z = np.linspace(4, model.width - 4, 101)
         frame = Polygon(
@@ -71,29 +199,40 @@ def design(model):
                 (foot + 5 * sign, model.width - 4),
             ]
         )
-        seeds = []
-        for i in range(ROWS):
-            for j in range(ACROSS):
-                h = 4 + (model.width - 8) * (j + 0.5 + (-1) ** i * 0.23) / ACROSS
-                x = foot + sign * (
-                    5
-                    + (i + 0.5)
-                    * (abs(top - foot) - 10 + gain * sag(model, h, CROWN_DROP))
-                    / ROWS
-                )
-                seeds.append((x, h))
-        pts = np.array(seeds) + np.random.default_rng(p["seed"] + sign).uniform(
-            -1.35, 1.35, (len(seeds), 2)
-        )
+        # The frame is the finished panel laid flat, so distances are true lengths.
+        if p["pattern"] == "circles":
+            height = width = p["largest"]
+            if p["shape"] == "ellipse":
+                height = ellipse_height(width, TARGET, slope)
+            least, most = [(x + WEB) / 2 for x in (p["smallest"], height)]
+            # Tangent circles stay tangent when the plane is stretched to ellipses.
+            squash = (height + WEB) / (width + WEB)
+            rng = np.random.default_rng([p["seed"], sign + 1])
+            squashed = scale(frame, yfact=squash, origin=(0, 0))
+            centres, radii = tangent_circles(squashed, least, most, rng)
+            centres = centres / [1, squash]
+            return [
+                (ellipse(c, r, r / squash, WEB), c[1]) for c, r in zip(centres, radii)
+            ]
+        if p["pattern"] == "diamond":
+            return [smooth(q) for q in diamonds(frame, foot, sign)]
+        if regular:
+            pts = grid(spec)
+        else:
+            rng = np.random.default_rng([p["seed"], sign + 1])
+            if p["pattern"] == "random":
+                pts = uniform(frame, p["points"], rng)
+            else:
+                pts = poisson_disk(frame, p["distance"], rng)
         for k in range(p["lloyd"] + 1):
-            regions = intersection(
-                voronoi_polygons(MultiPoint(pts), ordered=True).geoms, frame
-            )
+            regions = voronoi(pts, frame)
             pts = np.array([p.centroid.coords[0] for p in regions])
-        return regions
+        return [smooth(q) for q in regions]
 
-    def opening(cell):
+    def smooth(cell):
         p = cell.buffer(-WEB / 2)
+        if p.is_empty:
+            return None
         _, b, _, d = p.bounds
 
         def overlap(z):
@@ -102,27 +241,42 @@ def design(model):
         z = minimize_scalar(
             lambda h: -overlap(h).area, bounds=(b, d), method="bounded"
         ).x
-        q = round_loop(overlap(z), z, SIGMA)
-        corrected = roof_stats(q) > TARGET
-        if corrected:
+        if overlap(z).area <= 4:
+            return None
+        return round_loop(overlap(z), z, SIGMA), z
+
+    def opening(shape):
+        if shape is None:
+            return None
+        q, z = shape
+        if p["pattern"] == "circles":
+            return q  # Its shape already sets the roof.
+        if roof_stats(q, slope) > TARGET:
             # A parabolic cap has unit slope at +/-R. Round the joins too.
             a, b, c, d = q.bounds
             x = np.linspace(a, c, 129)
+            peak = (a + c) / 2
+            if not regular:
+                # Uneven cells lean, so put the cap on the middle of their top.
+                peak = q.intersection(box(a, d - 0.05, c, d)).centroid.x
             for radius in (3.15, 2.85, 2.55, 2.25):
-                y = d - (x - (a + c) / 2) ** 2 / (2 * radius)
-                upper = Polygon([*zip(x, y), (c, b - 30), (a, b - 30)])
+                y = d - (x - peak) ** 2 / (2 * radius)
+                base = min(b - 30, y.min() - 1)
+                upper = Polygon([*zip(x, y), (c, base), (a, base)])
                 r = round_loop(
                     q.intersection(upper).intersection(flip(upper, z)), z, 0.64
                 )
-                if roof_stats(r) <= TARGET:
+                if roof_stats(r, slope) <= TARGET:
                     break
             q = r
-        assert (
-            q.is_valid and q.area > 4 and q.symmetric_difference(flip(q, z)).area < 1e-5
-        )
-        return q, corrected
+        if q.area <= 4 or not regular and q.buffer(-LEAST / 2).is_empty:
+            return None
+        assert q.is_valid and q.symmetric_difference(flip(q, z)).area < 1e-5
+        return q
 
-    holes, corrected = zip(*(opening(p) for spec in panels for p in cells(spec)))
+    # Slivers along a steep crown or between close sites are too small to print and stay solid.
+    openings = [opening(q) for spec in panels for q in shapes(spec)]
+    holes = [q for q in openings if q is not None]
 
     return [
         Polygon(warp(np.array(p.segmentize(0.55).exterior.coords), True)).simplify(
