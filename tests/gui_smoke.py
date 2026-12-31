@@ -209,6 +209,7 @@ try:
         assert window.last["pattern"] == name and "openings" in window.count.text()
         shot(name)
     window.camera.setCurrentIndex(0)
+    assert not controls["packing"].isHidden() and window.last["packing"] == 10
     shot("circles-upright")
     assert "roofs" not in window.count.text()
     controls["largest"].setValue(40)

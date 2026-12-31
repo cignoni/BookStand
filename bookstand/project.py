@@ -35,6 +35,8 @@ CONTROLS = [
     ("Lattice", "shape", "Large openings", "ellipse",
      dict(ellipse="Ellipses", circle="Full circles"), None, None, "",
      "What happens when the largest circle is above about 9 mm. Ellipses are wider than tall, all in the same proportion, and print without supports because the stand is printed on its side. Full circles stay round and are stronger, but their roofs are long and may sag without supports."),
+    ("Lattice", "packing", "Packing passes", 10, 0, 20, 1, "",
+     "How many times the tangent circles are moved and enlarged together to fill the gaps between them. 0 leaves them where they were placed. About 10 passes are enough for nearly all to touch at least three others or the border, which makes the stand lighter. More passes help only when there are many small circles."),
     ("Lattice", "points", "Points per panel", 140, 60, 200, 1, "",
      "Random points on each of the front and rear panels. Each makes one opening, except where points fall so close together that the opening would be too small."),
     ("Lattice", "distance", "Minimum distance", 10.5, 8.5, 16, 0.1, "mm",
@@ -44,9 +46,14 @@ CONTROLS = [
     ("Lattice", "columns", "Columns", 10, 7, 11, 1, "",
      "Openings from left to right on each panel. More columns give narrower openings."),
     ("Lattice", "open_shelf", "Open shelf", True, None, None, None, "",
-     "Cuts openings into the shelf too. The strip next to the back stays solid, so that thin books rest on it. The openings follow Columns, whatever the pattern."),
+     "Cuts openings into the shelf too. The strip next to the back stays solid, so that thin books rest on it."),
+    ("Lattice", "shelf_size", "Shelf openings", 100, 60, 150, 5, "%",
+     "Size of the openings in the shelf compared with those of the panels. Smaller openings support thin books better."),
     ("Lattice", "open_crown", "Open crown", True, None, None, None, "",
-     "Cuts openings over the curved top too. Their roofs are kept shorter than on the panels, because a roof on a curve sags more while printing. The openings follow Columns, whatever the pattern."),
+     "Cuts openings over the curved top too. Their roofs are kept shorter than on the panels, because a roof on a curve sags more while printing."),
+    ("Lattice", "zones", "Shelf and crown", "same",
+     dict(same="Same pattern", grid="Staggered grid"), None, None, "",
+     "Pattern of the openings in the shelf and over the crown. Same pattern continues the one of the panels over the crown to its highest line. Staggered grid gives even openings that follow Columns."),
     ("Lattice", "web", "Rib width", 1.95, 1.6, 3, 0.05, "mm",
      "Smallest amount of material left between two openings. Wider ribs are stronger and heavier."),
     ("Lattice", "sigma", "Curve smoothing", 1.65, 0.8, 2.1, 0.05, "mm",
@@ -74,7 +81,13 @@ CONTROLS = [
 DEFAULT = {key: d for _, key, _, d, *_ in CONTROLS}
 # Experiment 18, the reference of the profile and of older project files.
 REFERENCE = dict(
-    DEFAULT, height=183.0, open_shelf=False, open_crown=False, ramp="reference"
+    DEFAULT,
+    height=183.0,
+    open_shelf=False,
+    open_crown=False,
+    zones="grid",
+    ramp="reference",
+    packing=0,
 )
 # Straight length of the back in experiment 18.
 BACK = 173.21600305701176
@@ -95,10 +108,10 @@ def back_length(p):
 # Lattice controls that have no effect on every pattern, by pattern.
 PATTERN_KEYS = dict(
     grid=["rows", "columns", "sigma", "lloyd", "seed"],
-    diamond=["square", "sigma"],
-    random=["points", "sigma", "lloyd", "seed"],
-    poisson=["distance", "sigma", "lloyd", "seed"],
-    circles=["largest", "smallest", "shape", "seed"],
+    diamond=["square", "sigma", "zones"],
+    random=["points", "sigma", "lloyd", "seed", "zones"],
+    poisson=["distance", "sigma", "lloyd", "seed", "zones"],
+    circles=["largest", "smallest", "shape", "packing", "seed", "zones"],
 )
 
 
@@ -151,13 +164,13 @@ def validate(p):
 
 def save(path, p):
     Path(path).write_text(
-        json.dumps(dict(bookstand=6, design=validate(p)), indent=2) + "\n"
+        json.dumps(dict(bookstand=8, design=validate(p)), indent=2) + "\n"
     )
 
 
 def load(path):
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or data.get("bookstand") not in (1, 2, 3, 4, 5, 6):
+    if not isinstance(data, dict) or data.get("bookstand") not in range(1, 9):
         raise ValueError("Unsupported BookStand project")
     p = data.get("design")
     if data["bookstand"] == 1 and isinstance(p, dict):
@@ -174,6 +187,8 @@ def load(path):
         (4, ("square", "largest", "smallest")),
         (5, ("shape",)),
         (6, ("open_shelf", "open_crown", "ramp")),
+        (7, ("packing",)),
+        (8, ("shelf_size", "zones")),
     ]:
         if data["bookstand"] < version and isinstance(p, dict):
             p = {k: REFERENCE[k] for k in keys} | p

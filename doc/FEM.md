@@ -160,6 +160,24 @@ Larger openings in the tangent circles, with 100% panels. Each row is the mean o
 
 Full circles are lighter and stronger than ellipses of the same width, which leave thin ribs that run across the load.
 
+The tables above are without packing passes. This one compares 0 and 10 passes on the light stand with tangent circles. The shelf and crown keep their even openings. Each row is the mean of the same three seeds.
+
+| Largest opening | Weight g | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm |
+|---|---:|---:|---:|---:|---:|
+| Circles, 9 mm | 94 | 1.78 (1.75–1.81) | 0.54 | 1.78 (1.74–1.80) | 3.57 |
+| packed | 86 | 1.78 (1.74–1.80) | 0.62 | 1.78 (1.73–1.80) | 4.16 |
+| packed, 113% panels | 94 | 1.78 (1.74–1.80) | 0.50 | 1.78 (1.74–1.80) | 2.96 |
+| Ellipses, 20 mm | 86 | 2.86 (2.66–3.02) | 0.73 | 2.77 (2.60–2.92) | 5.09 |
+| packed | 78 | 2.66 (2.53–2.83) | 0.88 | 2.58 (2.47–2.74) | 5.90 |
+| Full circles, 20 mm | 79 | 2.12 (1.97–2.23) | 0.70 | 2.14 (2.10–2.18) | 4.90 |
+| packed | 74 | 1.98 (1.90–2.08) | 0.77 | 2.09 (1.89–2.25) | 5.38 |
+| Ellipses, 40 mm | 80 | 4.42 (4.12–4.62) | 0.98 | 4.26 (3.94–4.50) | 6.71 |
+| packed | 74 | 4.05 (3.77–4.33) | 1.13 | 4.07 (3.68–4.32) | 7.52 |
+| Full circles, 40 mm | 67 | 2.90 (2.79–3.02) | 0.94 | 2.89 (2.62–3.24) | 6.54 |
+| packed | 65 | 2.94 (2.92–2.98) | 1.00 | 2.82 (2.53–3.11) | 6.87 |
+
+Packing removes lumps of material that carry little load. The stand gets lighter and bends more, but the peak stress stays about the same. At equal weight the packed stand is the stiffer one.
+
 At equal weight the staggered grid has the lowest peak stress and moves least. The diamonds are almost as stiff, with a slightly higher peak. The circles have nearly the peak stress of the grid, but bend more. Poisson disk and random points come last. With default settings the diamonds are the lightest and have the highest peak. The peak of an irregular pattern depends on the seed, so check the design you mean to print. These runs used CalculiX 2.21 on Linux.
 
 Replaying the historical experiment 07 grip deck with the new field reader reproduced all 159,047 archived boundary values within 0.000001 MPa and 0.000001 mm. This checks the solver and postprocessing against that deck. The current generator was separately checked on the default design and a modified 176-opening design at 1.5 kg.

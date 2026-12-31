@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
-from shapely import Polygon, contains_xy, points
+from shapely import LineString, Polygon, contains_xy, points
 from bookstand import project
 from bookstand.engine import build, mass
-from bookstand.profile import profile
+from bookstand.profile import profile, sculpt
 from bookstand.inlay import mark
 from bookstand.package import BED, place
 from bookstand.packing import tangent_circles
@@ -21,6 +21,8 @@ ADDED = {
     4: ("square", "largest", "smallest"),
     5: ("shape",),
     6: ("open_shelf", "open_crown", "ramp"),
+    7: ("packing",),
+    8: ("shelf_size", "zones"),
 }
 
 
@@ -68,8 +70,10 @@ class TestDesign(unittest.TestCase):
                 project.load(path)
 
     def test_version_2(self):
-        """Older projects keep the grid, the closed shelf and crown, and their walls."""
-        v5 = {k: v for k, v in project.REFERENCE.items() if k not in ADDED[6]}
+        """Older projects keep their pattern, the closed shelf and crown, and their walls."""
+        v7 = {k: v for k, v in project.REFERENCE.items() if k not in ADDED[8]}
+        v6 = {k: v for k, v in v7.items() if k not in ADDED[7]}
+        v5 = {k: v for k, v in v6.items() if k not in ADDED[6]}
         v4 = {k: v for k, v in v5.items() if k not in ADDED[5]}
         v3 = {k: v for k, v in v4.items() if k not in ADDED[4]}
         old = {k: v for k, v in v3.items() if k not in ADDED[3]}
@@ -77,6 +81,15 @@ class TestDesign(unittest.TestCase):
             path = Path(d) / "old.json"
             path.write_text(json.dumps(dict(bookstand=2, design=dict(old, rows=12))))
             self.assertEqual(project.load(path), dict(project.REFERENCE, rows=12))
+            v7 = dict(
+                v7, open_shelf=True, open_crown=True, pattern="circles", packing=5
+            )
+            path.write_text(json.dumps(dict(bookstand=7, design=v7)))
+            self.assertEqual(project.load(path), {**project.REFERENCE, **v7})
+            self.assertEqual(project.load(path)["zones"], "grid")
+            v6 = dict(v6, open_shelf=True, pattern="circles")
+            path.write_text(json.dumps(dict(bookstand=6, design=v6)))
+            self.assertEqual(project.load(path), {**project.REFERENCE, **v6})
             v5 = dict(v5, height=160.0)
             path.write_text(json.dumps(dict(bookstand=5, design=v5)))
             self.assertEqual(project.load(path), {**project.REFERENCE, **v5})
@@ -126,6 +139,28 @@ class TestDesign(unittest.TestCase):
             room = np.minimum(room.min(axis=1), frame.exterior.distance(points(x)))
             self.assertLess(room.max(), least + 1e-3)
 
+    def test_packing(self):
+        """Packing covers more area until neighbours hold every circle in place."""
+        panel = [(0, 0), (150, 0), (170, 70), (150, 140), (0, 140)]
+        strip = [(0, 0), (34, 0), (34, 140), (0, 140)]
+        for corners, most, gain in (
+            (panel, 5.5, 1.1),
+            (panel, 21, 1),
+            (strip, 5.5, 1.1),
+        ):
+            frame = Polygon(corners)
+            ends = np.array(corners)
+            sides = [LineString(q) for q in zip(ends, np.roll(ends, -1, axis=0))]
+            _, start = tangent_circles(frame, 3, most, np.random.default_rng(3))
+            c, r = tangent_circles(frame, 3, most, np.random.default_rng(3), 20)
+            self.assertGreater(r @ r, gain * (start @ start))
+            self.assertTrue(r.min() > 3 - 2e-6 and r.max() < most + 1e-6)
+            gap = np.linalg.norm(c[:, None] - c, axis=2) - r - r[:, None]
+            np.fill_diagonal(gap, np.inf)
+            gap = np.vstack([gap, [s.distance(points(c)) - r for s in sides]])
+            self.assertGreater(gap.min(), -1e-6)
+            self.assertGreaterEqual((gap < 1e-3).sum(axis=0).min(), 3)
+
     def test_ellipses(self):
         """Ellipses meet the roof target and leave a full rib where they touch."""
         self.assertEqual(ellipse_height(9.0, 6.85, 1.15), 9)
@@ -169,6 +204,7 @@ class TestDesign(unittest.TestCase):
             dict(pattern="diamond"),
             dict(pattern="diamond", square=16.5, sigma=2.0, lean=28, drop=57.5),
             dict(pattern="circles"),
+            dict(pattern="circles", packing=0),
             dict(pattern="circles", largest=20, smallest=3, width=190, logo=False),
             dict(pattern="circles", largest=40, web=1.6, width=100, height=120.0),
             dict(pattern="poisson", distance=8.5, width=200, lean=30, front=False),
@@ -248,19 +284,25 @@ class TestDesign(unittest.TestCase):
             dict(drop=0, lloyd=0, seed=7, wall=85),
             dict(pattern="diamond", drop=40.0, sigma=0.8),
             dict(pattern="circles", web=3.0, lean=20),
+            dict(pattern="circles", largest=30.0, shelf_size=60),
+            dict(pattern="random", lloyd=0, width=200, shelf_size=150),
+            dict(pattern="poisson", lloyd=0, height=120.0, open_shelf=False),
+            dict(pattern="poisson", zones="grid"),
         ]:
             with self.subTest(change):
                 p = dict(project.DEFAULT, **change)
                 model = profile(p)
                 holes = design(model)
-                gap = min(
-                    a.distance(b)
-                    for i, a in enumerate(holes)
-                    for b in holes[:i]
-                    if abs(a.centroid.x - b.centroid.x) < 30
+                # Compare finished positions, since the sheet stretches over the crown.
+                edges = []
+                for q in holes:
+                    s, z = np.array(q.segmentize(0.2).exterior.coords).T
+                    edges.append(sculpt(model, np.c_[model.curve(s), z]))
+                index = np.repeat(np.arange(len(edges)), [len(e) for e in edges])
+                near = cKDTree(np.vstack(edges)).query_pairs(
+                    0.75 * p["web"], output_type="ndarray"
                 )
-                # Sheet distances over the widened crown are shorter than true ones.
-                self.assertGreater(gap, 0.6 * p["web"])
+                self.assertTrue(np.all(index[near[:, 0]] == index[near[:, 1]]))
                 body, _, outer = build(p, holes=holes)
                 for part in (body, outer):
                     check(part, 2 - 2 * len(holes))
@@ -270,6 +312,23 @@ class TestDesign(unittest.TestCase):
                     closed = dict(p, open_shelf=False, open_crown=False)
                     before = max(spans(profile(closed), build(closed)[2]))
                     self.assertLess(longest, before + 0.05)
+
+    def test_same_pattern(self):
+        """The pattern of the panels runs on over the crown and into the shelf."""
+        for pattern in ("diamond", "random", "poisson", "circles"):
+            with self.subTest(pattern):
+                p = dict(project.DEFAULT, pattern=pattern, lloyd=0)
+                counts = []
+                for change in (dict(), dict(zones="grid"), dict(shelf_size=60)):
+                    model = profile(dict(p, **change))
+                    b = model.breaks
+                    x = np.array([q.centroid.x for q in design(model)])
+                    counts.append([sum((x > b[i]) & (x < b[i + 1])) for i in (2, 5)])
+                same, grid, small = counts
+                self.assertNotEqual(same, grid)
+                self.assertGreater(small[0], same[0])
+                self.assertEqual(small[1], same[1])
+                self.assertGreater(min(same), 8)
 
     def test_deep_crown(self):
         """The crown stays below 45° in the print up to 3/8 of the width."""

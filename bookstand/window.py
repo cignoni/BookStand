@@ -297,6 +297,8 @@ class Studio(QMainWindow):
         for on, keys in [
             (p["front"], ["lip", "logo"]),
             (project.has_logo(p), ["stroke", "depth"]),
+            (p["open_shelf"], ["shelf_size"]),
+            (p["open_shelf"] or p["open_crown"], ["zones"]),
         ]:
             for key in keys:
                 for w in [self.inputs[key], *self.labels[key]]:
