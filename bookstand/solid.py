@@ -4,6 +4,7 @@ from functools import cache
 from dataclasses import dataclass
 import numpy as np
 import gmsh
+from shapely import box, get_parts, orient_polygons, set_precision, union_all
 from .contact import contact_limits, contact_width, contacts, corner, pressure, rest
 from .profile import sculpt
 from .inlay import raise_lip
@@ -30,13 +31,19 @@ def triangulate(model, holes, h, contact, book=None):
     gmsh.model.add("adaptive")
     g = gmsh.model.geo
 
-    @cache
+    points = {}
+
     def point(a, b):
+        # Neighbouring parts share points that differ by rounding errors.
+        key = round(a, 6), round(b, 6)
+        if key in points:
+            return points[key]
         near = any(
             x - 0.01 <= a <= y + 0.01
             for x, y in zip(breaks[[1, 3, 5]], breaks[[2, 4, 6]])
         )
-        return g.addPoint(a, b, 0, min(h, 1.6) if near else h)
+        points[key] = g.addPoint(a, b, 0, min(h, 1.6) if near else h)
+        return points[key]
 
     @cache
     def line(i, j):
@@ -53,12 +60,20 @@ def triangulate(model, holes, h, contact, book=None):
 
     # The shelf area starts on a mesh line. The back area follows whole triangles.
     cuts = np.unique(np.r_[breaks, contact, contacts(model, book)[0][0]])
+    holes = [poly.simplify(h * 0.018) for poly in holes]
     for a, b in zip(cuts, cuts[1:]):
-        loops = [loop([(a, 0), (b, 0), (b, width), (a, width)])]
-        for poly in holes:
-            if a < poly.centroid.x < b:
-                loops.append(loop(poly.simplify(h * 0.018).exterior.coords[:-1]))
-        g.addPlaneSurface(loops)
+        inside = [q for q in holes if q.bounds[2] > a and q.bounds[0] < b]
+        sheet = box(a, 0, b, width)
+        if all(sheet.contains(q) for q in inside):
+            loops = [loop([(a, 0), (b, 0), (b, width), (a, width)])]
+            loops += [loop(q.exterior.coords[:-1]) for q in inside]
+            g.addPlaneSurface(loops)
+            continue
+        # An opening crosses this fold, so cut the sheet around it.
+        solid = set_precision(sheet.difference(union_all(inside)), 1e-6)
+        for part in get_parts(orient_polygons(solid)):
+            rings = [part.exterior, *part.interiors]
+            g.addPlaneSurface([loop(ring.coords[:-1]) for ring in rings])
     g.synchronize()
     gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
     gmsh.option.setNumber("Mesh.MeshSizeMax", h)
@@ -177,10 +192,13 @@ def generic_load(model, kg, uv, tri, area):
             & (cent[:, 0] <= high)
             & (abs(cent[:, 1] - model.width / 2) <= contact_width(model) / 2)
         )
+        share = area[use] / area[use].sum()
+        if model.p["open_shelf"] and a < model.breaks[4]:
+            # Openings must not shift the load, so keep it centred on the strip.
+            middle = [(a + b) / 2, model.width / 2]
+            share = np.maximum(pressure(cent[use], share, middle), 0) * share
         np.add.at(
-            force,
-            tri[use],
-            -9.81 * kg * axis * axis[1] * area[use, None, None] / (3 * area[use].sum()),
+            force, tri[use], -9.81 * kg * axis * axis[1] * share[:, None, None] / 3
         )
     return force
 

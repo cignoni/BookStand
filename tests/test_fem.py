@@ -47,6 +47,14 @@ class TestFEM(unittest.TestCase):
         for layers in (1, 2):
             s = make_solid(model, openings, 4, layers, 1.5)
             np.testing.assert_allclose(s.force.sum(axis=0), [0, -14.715], atol=1e-8)
+            # Openings in the shelf must not move the load towards the bend.
+            weight = s.force @ model.u
+            ends = s.nodes[s.mid : s.mid + len(weight), :2] @ model.n
+            middle = model.curve(model.breaks[[3]] - 10)[0] @ model.n
+            use = weight < -1e-9
+            self.assertAlmostEqual(
+                weight[use] @ ends[use] / weight[use].sum(), middle, delta=0.5
+            )
             self.assertEqual(s.elements.shape[1], 15)
             self.assertEqual(len(np.unique(s.elements)), len(s.nodes))
             edges = s.faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)

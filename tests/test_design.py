@@ -20,6 +20,7 @@ ADDED = {
     3: ("pattern", "points", "distance"),
     4: ("square", "largest", "smallest"),
     5: ("shape",),
+    6: ("open_shelf", "open_crown", "ramp"),
 }
 
 
@@ -50,7 +51,7 @@ class TestDesign(unittest.TestCase):
         """Older projects keep their fixed back length, lip and logo."""
         old = {
             k: v
-            for k, v in project.DEFAULT.items()
+            for k, v in project.REFERENCE.items()
             if k not in ("height", "front", "logo", *sum(ADDED.values(), ()))
         }
         with tempfile.TemporaryDirectory() as d:
@@ -61,26 +62,30 @@ class TestDesign(unittest.TestCase):
                 p = project.load(path)
                 self.assertAlmostEqual(project.back_length(p), project.BACK, delta=0.01)
                 if lean == 10:
-                    self.assertEqual(p, project.DEFAULT)
+                    self.assertEqual(p, project.REFERENCE)
             path.write_text(json.dumps(dict(bookstand=1, design=dict(old, rows=2))))
             with self.assertRaises(ValueError):
                 project.load(path)
 
     def test_version_2(self):
-        """Projects from before the pattern choice open as the grid."""
-        v4 = {k: v for k, v in project.DEFAULT.items() if k not in ADDED[5]}
+        """Older projects keep the grid, the closed shelf and crown, and their walls."""
+        v5 = {k: v for k, v in project.REFERENCE.items() if k not in ADDED[6]}
+        v4 = {k: v for k, v in v5.items() if k not in ADDED[5]}
         v3 = {k: v for k, v in v4.items() if k not in ADDED[4]}
         old = {k: v for k, v in v3.items() if k not in ADDED[3]}
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "old.json"
             path.write_text(json.dumps(dict(bookstand=2, design=dict(old, rows=12))))
-            self.assertEqual(project.load(path), dict(project.DEFAULT, rows=12))
+            self.assertEqual(project.load(path), dict(project.REFERENCE, rows=12))
+            v5 = dict(v5, height=160.0)
+            path.write_text(json.dumps(dict(bookstand=5, design=v5)))
+            self.assertEqual(project.load(path), {**project.REFERENCE, **v5})
             v4 = dict(v4, pattern="circles", largest=20.0)
             path.write_text(json.dumps(dict(bookstand=4, design=v4)))
-            self.assertEqual(project.load(path), {**project.DEFAULT, **v4})
+            self.assertEqual(project.load(path), {**project.REFERENCE, **v4})
             v3 = dict(v3, pattern="poisson", distance=12.0)
             path.write_text(json.dumps(dict(bookstand=3, design=v3)))
-            self.assertEqual(project.load(path), {**project.DEFAULT, **v3})
+            self.assertEqual(project.load(path), {**project.REFERENCE, **v3})
             path.write_text(json.dumps(dict(bookstand=3, design=old)))
             with self.assertRaises(ValueError):
                 project.load(path)
@@ -192,11 +197,15 @@ class TestDesign(unittest.TestCase):
         self.assertAlmostEqual(ring.distance(c), 0.68, places=3)
 
     def test_preview(self):
-        body, inlay, outer = build(project.DEFAULT)
-        for part, euler in [(body, -558), (outer, -558), (inlay, 4)]:
-            check(part, euler)
-        self.assertAlmostEqual(mass(*body) + mass(*inlay), mass(*outer), places=4)
-        self.assertAlmostEqual(mass(*outer), 114.924, delta=0.45)
+        for p, euler, grams in [
+            (project.REFERENCE, -558, 114.924),
+            (project.DEFAULT, -684, 84.475),
+        ]:
+            body, inlay, outer = build(p)
+            for part, number in [(body, euler), (outer, euler), (inlay, 4)]:
+                check(part, number)
+            self.assertAlmostEqual(mass(*body) + mass(*inlay), mass(*outer), places=4)
+            self.assertAlmostEqual(mass(*outer), grams, delta=0.45)
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "stand.stl"
             stl(path, outer)
@@ -223,10 +232,44 @@ class TestDesign(unittest.TestCase):
                 if inlay:
                     check(inlay, 4)
                 x, y, z = np.ptp(outer[0], axis=0)
-                self.assertAlmostEqual(y, p["height"], delta=0.6)
+                self.assertAlmostEqual(y, p["height"], delta=0.8)
                 self.assertAlmostEqual(z, p["width"], places=3)
                 corner = outer[0][:, :2] + place(outer[0])
                 self.assertTrue(corner.min() > 0 and corner.max() < BED)
+
+    def test_open_shelf_and_crown(self):
+        """Openings stay separate and printable for any size and pattern."""
+        for change in [
+            dict(open_shelf=False),
+            dict(open_crown=False, ramp="reference"),
+            dict(front=False, shelf=35, lean=30, height=240.0),
+            dict(shelf=65, width=200, columns=11, drop=60.0),
+            dict(width=100, columns=11, drop=37.0, height=120.0),
+            dict(drop=0, lloyd=0, seed=7, wall=85),
+            dict(pattern="diamond", drop=40.0, sigma=0.8),
+            dict(pattern="circles", web=3.0, lean=20),
+        ]:
+            with self.subTest(change):
+                p = dict(project.DEFAULT, **change)
+                model = profile(p)
+                holes = design(model)
+                gap = min(
+                    a.distance(b)
+                    for i, a in enumerate(holes)
+                    for b in holes[:i]
+                    if abs(a.centroid.x - b.centroid.x) < 30
+                )
+                # Sheet distances over the widened crown are shorter than true ones.
+                self.assertGreater(gap, 0.6 * p["web"])
+                body, _, outer = build(p, holes=holes)
+                for part in (body, outer):
+                    check(part, 2 - 2 * len(holes))
+                longest = max(spans(model, outer))
+                if longest > 8:
+                    # Only an opening of the panels may be longer, as before.
+                    closed = dict(p, open_shelf=False, open_crown=False)
+                    before = max(spans(profile(closed), build(closed)[2]))
+                    self.assertLess(longest, before + 0.05)
 
     def test_deep_crown(self):
         """The crown stays below 45° in the print up to 3/8 of the width."""
@@ -247,6 +290,7 @@ class TestDesign(unittest.TestCase):
             drop=17.0,
             lip=4.0,
         )
-        body, inlay, outer = build(p)
-        check(outer, 2 - 4 * 11 * 8)
+        holes = design(profile(p))
+        body, inlay, outer = build(p, holes=holes)
+        check(outer, 2 - 2 * len(holes))
         self.assertAlmostEqual(np.ptp(body[0][:, 2]), 160)

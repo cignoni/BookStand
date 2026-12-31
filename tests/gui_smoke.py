@@ -6,12 +6,15 @@ import time
 from pathlib import Path
 
 os.environ["QT_API"] = "pyside6"
+import numpy as np
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication, QToolTip
 from PySide6.QtTest import QTest
 from bookstand.help import InfoButton
 from bookstand.picture import Picture
 from bookstand.window import Studio
-from bookstand.project import DEFAULT
+from bookstand.project import DEFAULT, REFERENCE
 
 app = QApplication([])
 app.setStyle("Fusion")
@@ -36,10 +39,90 @@ def shot(name):
         window.screen().grabWindow(window.winId()).scaledToWidth(1150).save(str(target))
 
 
+def mouse(kind, point, button=Qt.NoButton, held=Qt.NoButton, key=Qt.NoModifier):
+    at = QPointF(*point)
+    place = window.view.mapToGlobal(at)
+    app.sendEvent(window.view, QMouseEvent(kind, at, place, button, held, key))
+
+
+def drag(path, button=Qt.LeftButton, key=Qt.NoModifier):
+    mouse(QEvent.MouseButtonPress, path[0], button, button, key)
+    for point in path[1:]:
+        mouse(QEvent.MouseMove, point, held=button, key=key)
+    mouse(QEvent.MouseButtonRelease, path[-1], button, key=key)
+
+
+def navigation():
+    """Mouse gestures on the view, which ends as it was."""
+    view = window.view
+    start, distance = view.look(), view.camera.distance
+    x, y = view.width() / 2, view.height() / 2
+
+    def change():
+        now = view.look()
+        return [not np.allclose(a, b, atol=1e-6) for a, b in zip(now, start)]
+
+    drag([(x, y), (x + 90, y - 40), (x, y)])
+    assert change() == [False, False, False]
+    drag([(x, y), (x + 90, y - 40)])
+    assert change() == [False, True, False]
+    assert np.isclose(view.camera.distance, distance)
+    shot("rotated")
+    view.look_from(start)
+    for button, key in [
+        (Qt.LeftButton, Qt.ControlModifier),
+        (Qt.MiddleButton, Qt.NoModifier),
+    ]:
+        drag([(x, y), (x + 50, y)], button, key)
+        assert change() == [True, False, False]
+        view.look_from(start)
+    drag([(x, y), (x, y - 50)], key=Qt.ShiftModifier)
+    assert change() == [False, False, True] and view.look().height > start.height
+    view.look_from(start)
+    # A key pressed during a drag changes the gesture without a jump.
+    mouse(QEvent.MouseButtonPress, (x, y), Qt.LeftButton, Qt.LeftButton)
+    mouse(QEvent.MouseMove, (x + 200, y), held=Qt.LeftButton, key=Qt.ShiftModifier)
+    assert change() == [False, False, False]
+    mouse(QEvent.MouseButtonRelease, (x + 200, y), Qt.LeftButton)
+    mouse(QEvent.MouseMove, (x, y))
+    assert change() == [False, False, False]
+    for turn in (120, -120):
+        at = QPointF(x, y)
+        wheel = QWheelEvent(
+            at, view.mapToGlobal(at), QPoint(), QPoint(0, turn),
+            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False,
+        )  # fmt: skip
+        app.sendEvent(view, wheel)
+        assert change()[2] == (turn > 0)
+    # A double click centers the point of the model under the pointer.
+    point = None
+    for dx in range(-160, 161, 20):
+        if view.pick(*(view.devicePixelRatioF() * np.array([x + dx, y - 60]))):
+            point = x + dx, y + 60
+            break
+    assert point
+    mouse(QEvent.MouseButtonDblClick, point, Qt.LeftButton, Qt.LeftButton)
+    mouse(QEvent.MouseButtonRelease, point, Qt.LeftButton)
+    offset = (view.look().focus - start.focus) @ start.axes[:, :2] / start.height
+    aim = np.array([point[0] - x, y - point[1]]) / view.height()
+    np.testing.assert_allclose(offset, aim, atol=2 / view.height())
+    assert np.isclose(view.look().height, start.height / 1.25)
+    shot("centered")
+    view.look_from(start)
+
+
 try:
     wait()
     assert window.last == DEFAULT
     shot("editor")
+    navigation()
+    window.oldbutton.click()
+    assert window.heading.text().startswith("18")
+    wait()
+    assert window.last == REFERENCE
+    window.resetbutton.click()
+    wait()
+    assert window.last == DEFAULT
     plain = len(window.view.actors)
     window.book.click()
     assert len(window.view.actors) == plain + 4

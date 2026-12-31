@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTROLS = [
     ("Profile", "width", "Width", 150, 100, 200, 1, "mm",
      "Size of the stand from left to right. It is printed on its side, so this is also the height of the print."),
-    ("Profile", "height", "Height", 183.0, 120, 240, 1, "mm",
+    ("Profile", "height", "Height", 160.0, 120, 240, 1, "mm",
      "Height from the table to the middle of the crown. The bottom of the back and both feet keep their shape."),
     ("Profile", "shelf", "Shelf depth", 50, 35, 65, 1, "mm",
      "Front to back size of the shelf the book sits on. A deeper shelf takes thicker books."),
@@ -43,6 +43,10 @@ CONTROLS = [
      "Openings from bottom to top on the front and rear panels. More rows give smaller openings. Where a low or steeply curved side is too short for them all, fewer are made."),
     ("Lattice", "columns", "Columns", 10, 7, 11, 1, "",
      "Openings from left to right on each panel. More columns give narrower openings."),
+    ("Lattice", "open_shelf", "Open shelf", True, None, None, None, "",
+     "Cuts openings into the shelf too. The strip next to the back stays solid, so that thin books rest on it. The openings follow Columns, whatever the pattern."),
+    ("Lattice", "open_crown", "Open crown", True, None, None, None, "",
+     "Cuts openings over the curved top too. Their roofs are kept shorter than on the panels, because a roof on a curve sags more while printing. The openings follow Columns, whatever the pattern."),
     ("Lattice", "web", "Rib width", 1.95, 1.6, 3, 0.05, "mm",
      "Smallest amount of material left between two openings. Wider ribs are stronger and heavier."),
     ("Lattice", "sigma", "Curve smoothing", 1.65, 0.8, 2.1, 0.05, "mm",
@@ -55,8 +59,11 @@ CONTROLS = [
      "Longest nearly flat roof allowed in an opening while printing. Openings above it get a more pointed top. Lower values are easier to print without supports."),
     ("Finish", "rounding", "Rim rounding", 1.0, 0, 1, 0.05, "",
      "How rounded the edges of the ribs are. 0 leaves sharp edges, 1 is fully rounded."),
+    ("Finish", "ramp", "Wall profile", "light",
+     dict(light="Light", reference="Experiment 18"), None, None, "",
+     "How the thickness changes along the stand. Light puts the plastic where the calculation shows that the stand bends, for the least weight. Experiment 18 is the earlier, thicker profile."),
     ("Finish", "wall", "Panel thickness", 100, 85, 120, 1, "%",
-     "Thickness of the front and rear panels compared with experiment 18. Thicker panels are stiffer, heavier and slower to print."),
+     "Thickness of the front and rear panels compared with the chosen wall profile. Thicker panels are stiffer, heavier and slower to print."),
     ("Finish", "logo", "Logo", True, None, None, None, "",
      "The Officina Falesiana monogram in a second colour, on a small rise in the middle of the front lip. Without it the rise is removed too, and the stand prints in one material."),
     ("Finish", "stroke", "Ring and gap", 0.68, 0.54, 0.79, 0.01, "mm",
@@ -65,7 +72,11 @@ CONTROLS = [
      "How deep the second colour goes into the lip. Deeper gives a more solid colour and uses more of the second material."),
 ]  # fmt: skip
 DEFAULT = {key: d for _, key, _, d, *_ in CONTROLS}
-# Straight length of the back in experiment 18, where the height is 183.
+# Experiment 18, the reference of the profile and of older project files.
+REFERENCE = dict(
+    DEFAULT, height=183.0, open_shelf=False, open_crown=False, ramp="reference"
+)
+# Straight length of the back in experiment 18.
 BACK = 173.21600305701176
 
 
@@ -76,8 +87,8 @@ def crown_rise(lean):
 
 
 def back_length(p):
-    change = p["height"] - DEFAULT["height"]
-    change -= crown_rise(p["lean"]) - crown_rise(DEFAULT["lean"])
+    change = p["height"] - REFERENCE["height"]
+    change -= crown_rise(p["lean"]) - crown_rise(REFERENCE["lean"])
     return BACK + change / math.cos(math.radians(p["lean"]))
 
 
@@ -92,7 +103,9 @@ PATTERN_KEYS = dict(
 
 
 def openings(p):
-    """Openings asked for, or None where the pattern itself decides."""
+    """Openings asked for, or None where the design itself decides."""
+    if p["open_shelf"] or p["open_crown"]:
+        return None
     return dict(grid=2 * p["rows"] * p["columns"], random=2 * p["points"]).get(
         p["pattern"]
     )
@@ -138,13 +151,13 @@ def validate(p):
 
 def save(path, p):
     Path(path).write_text(
-        json.dumps(dict(bookstand=5, design=validate(p)), indent=2) + "\n"
+        json.dumps(dict(bookstand=6, design=validate(p)), indent=2) + "\n"
     )
 
 
 def load(path):
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or data.get("bookstand") not in (1, 2, 3, 4, 5):
+    if not isinstance(data, dict) or data.get("bookstand") not in (1, 2, 3, 4, 5, 6):
         raise ValueError("Unsupported BookStand project")
     p = data.get("design")
     if data["bookstand"] == 1 and isinstance(p, dict):
@@ -152,14 +165,16 @@ def load(path):
         lean = p.get("lean")
         if type(lean) is not int or not 7 <= lean <= 17:
             raise ValueError("Back tilt must be between 7 and 17")
-        height = DEFAULT["height"] + crown_rise(lean) - crown_rise(DEFAULT["lean"])
+        height = REFERENCE["height"] + crown_rise(lean)
+        height -= crown_rise(REFERENCE["lean"])
         p = dict(p, height=round(height, 2), front=True, logo=True)
-    # Controls that later versions added take their defaults.
+    # Controls that later versions added keep the stand of experiment 18.
     for version, keys in [
         (3, ("pattern", "points", "distance")),
         (4, ("square", "largest", "smallest")),
         (5, ("shape",)),
+        (6, ("open_shelf", "open_crown", "ramp")),
     ]:
         if data["bookstand"] < version and isinstance(p, dict):
-            p = {k: DEFAULT[k] for k in keys} | p
+            p = {k: REFERENCE[k] for k in keys} | p
     return validate(p)

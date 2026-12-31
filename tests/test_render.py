@@ -25,7 +25,7 @@ class TestRender(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
-            project.save(folder / "design.json", project.DEFAULT)
+            project.save(folder / "design.json", project.REFERENCE)
             (folder / "view.json").write_text(json.dumps(view | change))
             render.run(folder)
             return np.array(

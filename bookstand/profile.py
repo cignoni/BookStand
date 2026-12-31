@@ -1,8 +1,47 @@
 """Folded centreline and thickness profile derived from experiments 07 and 13."""
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 from types import SimpleNamespace
 from .project import back_length
+
+# Least weight for the movement and stress limits in doc/FEM.md, with openings in
+# the shelf and crown. Position on the sheet of experiment 18 and thickness in mm.
+# The lip before the first position is that of experiment 18.
+LIGHT = np.array([
+    (18, 1.65),
+    (30, 1.67),
+    (44, 2.39),
+    (57.9, 2.55),
+    (65.7, 3.36),
+    (78, 3.96),
+    (91.5, 4.14),
+    (104.9, 3.52),
+    (118.4, 3.06),
+    (131.8, 2.48),
+    (145.3, 2.03),
+    (158.7, 1.77),
+    (172.2, 1.94),
+    (185.6, 2.28),
+    (199.1, 2.51),
+    (212.5, 2.93),
+    (226, 3.05),
+    (238.9, 3.51),
+    (248.9, 3.01),
+    (258.8, 2.51),
+    (272, 2.14),
+    (286.6, 2.08),
+    (301.2, 2),
+    (315.8, 1.99),
+    (330.4, 1.83),
+    (345, 1.81),
+    (359.6, 1.65),
+    (374.2, 1.65),
+    (388.8, 1.65),
+    (403.4, 1.65),
+    (418, 1.65),
+    (434.51, 2.4),
+])  # fmt: skip
 
 
 def profile(p):
@@ -124,6 +163,9 @@ def profile(p):
         v = np.array(values)
         t = (s - a[i]) / (a[i + 1] - a[i])
         base = v[i] + (v[i + 1] - v[i]) * t * t * (3 - 2 * t)
+        if p["ramp"] == "light":
+            light = PchipInterpolator(*LIGHT.T)
+            base = np.where(s < LIGHT[0, 0], base, light(np.maximum(s, LIGHT[0, 0])))
         factor = np.interp(
             original,
             [breaks[4], breaks[4] + 12, breaks[-1] - 12, breaks[-1]],

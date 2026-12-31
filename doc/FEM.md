@@ -27,11 +27,11 @@ In settings.json, book holds the size of a real book. It is null for the generic
 
 ## Model and interpretation
 
-Gmsh meshes the developed panels and holes of the active design. Quadratic triangles are extruded into one or two layers of 15-node solid wedges using the print profile, thickness, rounding, lip rise and crown deformation. The nominal mesh size is an upper target, with local refinement near folds. The inlay is modelled as continuous material. Changing the colour interface alone has no structural effect. The curved free-end caps and local details are approximated.
+Gmsh meshes the developed panels and holes of the active design. Quadratic triangles are extruded into one or two layers of 15-node solid wedges using the print profile, thickness, rounding, lip rise and crown deformation. Openings may cross a fold, which stays a mesh line. The nominal mesh size is an upper target, with local refinement near folds. The inlay is modelled as continuous material. Changing the colour interface alone has no structural effect. The curved free-end caps and local details are approximated.
 
 The load is either a real book or the generic load of the earlier experiments, which stays the default.
 
-For the **generic load**, book mass times 9.81 is resolved along the two perpendicular bearing normals. Forces are distributed by developed area to midplane corner nodes on a 20 mm shelf strip and an upper backrest patch 75–155 mm from the lower bend. The contact width is centred and limited to 130 mm. When the straight back is shorter than 160 mm, the patch and the illustrated book shrink in proportion, because a 240 mm book would tip over the top. A crown drop above 27 mm trims the patch where the back ends and leaves the rest in place. For a **real book**, chosen under **Book** or entered as width, height, thickness and mass:
+For the **generic load**, book mass times 9.81 is resolved along the two perpendicular bearing normals. Forces are distributed by developed area to midplane corner nodes on a 20 mm shelf strip and an upper backrest patch 75–155 mm from the lower bend. The contact width is centred and limited to 130 mm. When the straight back is shorter than 160 mm, the patch and the illustrated book shrink in proportion, because a 240 mm book would tip over the top. A crown drop above 27 mm trims the patch where the back ends and leaves the rest in place. With an open shelf the load on the strip is adjusted linearly to stay centred, because an even load would follow the remaining material towards the bend. For a **real book**, chosen under **Book** or entered as width, height, thickness and mass:
 
 - The book is closed, rigid, upright and centred, with its weight at the middle of its volume. Friction is ignored, so the shelf carries W cos(tilt) and the back W sin(tilt).
 - It touches the flat shelf and the flat back wherever its faces cover them, outside the two folds and below the crown. A book wider or taller than the stand sticks out and loads only what is behind it.
@@ -47,9 +47,40 @@ Where rim rounding folds a small wedge, which happens with deep crowns, it is fa
 
 The stress field is von Mises stress from recovered nodal tensors. P99 uses boundary area weights. Peaks are boundary maxima and depend on mesh resolution. PLY properties are quality and von_mises_MPa, displacement_mm, and displacement components ux, uy, uz in mm. Surface triangles include midside nodes. The two support cases idealize contact. The linear isotropic model omits changing contact, friction limits, large rotations, buckling, creep and printed layer anisotropy. Interpret the results as comparisons, especially for large motion. They are not a load rating.
 
+## Light stand
+
+The default since project version 6. Its walls were found by redistributing thickness for the least weight. The strain energy in 83 strips along the sheet predicts how movement changes with thickness, as its inverse cube, and surface stress as its inverse square. A constrained minimization changes 30 thickness values, the solid model is solved again, and this repeats until the prediction holds. The limits were:
+
+- movement at most 1.5 times that of experiment 18, for each book, gripping and sliding;
+- peak stress at most that of experiment 18, for each book, on the quick mesh;
+- walls of at least 1.65 mm, as in experiment 18, and thickness changes of at most 0.07 mm per mm outside the lower bend.
+
+The books were a 170 × 240 × 30 mm one of 1 kg, L'arte del fumetto, Le guerre di Lucas and Gente di Piombino. The profile fits 160 mm height with both openings. Check other sizes with **Run FEM**.
+
+| Step, printed weight at the same limits | 183 mm high | 160 mm high |
+|---|---:|---:|
+| Walls redistributed | 100 g | 92 g |
+| Openings in shelf and crown, walls redistributed again | 93 g | 84 g |
+
+Quick settings unless noted, CalculiX 2.21 on Linux with one thread.
+
+| Load | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm |
+|---|---:|---:|---:|---:|
+| Generic, 1 kg | 2.02 | 0.66 | 1.99 | 3.72 |
+| Generic, 2.5 mm mesh, 2 layers | 2.05 | 0.65 | 2.02 | 3.72 |
+| Ghost in the Shell | 0.52 | 0.19 | 1.13 | 2.93 |
+| L'arte del fumetto | 2.68 | 1.25 | 2.64 | 4.15 |
+| Allegro ma non troppo | 0.17 | 0.08 | 0.37 | 0.81 |
+| L'insostenibile leggerezza dell'essere | 0.52 | 0.12 | 0.53 | 1.50 |
+| Le guerre di Lucas | 1.68 | 0.61 | 2.22 | 5.74 |
+| Gente di Piombino | 4.18 | 1.45 | 6.64 | 17.62 |
+| Gente di Piombino, 2.5 mm mesh, 2 layers | 4.24 | 1.43 | 7.11 | 17.56 |
+
+The tables below give the same loads on experiment 18. On the finer mesh the peak for Gente di Piombino is 7% above that of experiment 18. Two books outside the search exceed its peak on the quick mesh when sliding, Ghost in the Shell and Allegro ma non troppo, both far below the others. Sliding assumes no friction. The rear foot holds with a friction coefficient of about 0.1 to 0.2, depending on the book.
+
 ## Experiment 18 reference run
 
-Default geometry, 1 kg book, E = 2500 MPa, Poisson ratio 0.35. Local results are under runs/default-fem. The two-layer model has 269,067 nodes and 66,260 elements.
+Geometry of experiment 18, 1 kg book, E = 2500 MPa, Poisson ratio 0.35. Local results are under runs/default-fem. The two-layer model has 269,067 nodes and 66,260 elements.
 
 | Mesh and support | Peak MPa | P99 MPa | Peak mm |
 |---|---:|---:|---:|
@@ -62,7 +93,7 @@ Both refined solutions locate peak stress at approximately (53.46, 16.28, 48.90)
 
 ## Effect of tilt and size
 
-Quick settings, 1 kg, other parameters at their defaults. These are comparisons between designs, not load ratings.
+Quick settings, 1 kg, other parameters as in experiment 18. These are comparisons between designs, not load ratings.
 
 | Change | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm |
 |---|---:|---:|---:|---:|
@@ -76,7 +107,7 @@ Quick settings, 1 kg, other parameters at their defaults. These are comparisons 
 
 ## Example books
 
-Default design, quick settings. The generic rows carry the same mass on the fixed areas, for comparison. These runs used CalculiX 2.21 on Linux with one thread.
+Experiment 18, quick settings. The generic rows carry the same mass on the fixed areas, for comparison. These runs used CalculiX 2.21 on Linux with one thread.
 
 | Load | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm | Feet front / rear N |
 |---|---:|---:|---:|---:|---:|
@@ -104,7 +135,7 @@ The feet carry the same loads as a hand calculation with the weight at the centr
 
 ## Effect of the pattern
 
-Quick settings, 1 kg, other parameters at their defaults, no Lloyd passes for the irregular patterns. Each row is the mean of five seeds, with the range of the peak stress, except the diamonds, which have no seed. In the second group the panel thickness brings every stand to 130 g. The diamonds also need wider ribs for that.
+Quick settings, 1 kg, other parameters as in experiment 18, no Lloyd passes for the irregular patterns. Each row is the mean of five seeds, with the range of the peak stress, except the diamonds, which have no seed. In the second group the panel thickness brings every stand to 130 g. The diamonds also need wider ribs for that.
 
 | Pattern | Weight g | Grip peak MPa | Grip mm | Slide peak MPa | Slide mm |
 |---|---:|---:|---:|---:|---:|

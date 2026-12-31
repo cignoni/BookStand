@@ -4,9 +4,18 @@ import numpy as np
 from plyfile import PlyData
 import pyvista as pv
 from pyvistaqt import QtInteractor
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from vtkmodules.vtkRenderingCore import vtkCellPicker
-from . import book
+from . import arcball, book
+
+# The MeshLab mapping. On macOS Qt reports the Command key as Control.
+GESTURES = {
+    (Qt.LeftButton, Qt.NoModifier): arcball.rotate,
+    (Qt.MiddleButton, Qt.AltModifier): arcball.rotate,
+    (Qt.LeftButton, Qt.ControlModifier): arcball.pan,
+    (Qt.MiddleButton, Qt.NoModifier): arcball.pan,
+    (Qt.LeftButton, Qt.ShiftModifier): arcball.zoom,
+}
 
 
 def field(path):
@@ -53,15 +62,86 @@ class Viewer(QtInteractor):
         self.direction = "Upright"
         self.iren.add_observer("RightButtonPressEvent", self.pick_node)
         self.selected = None
+        self.dragging = False
+        self.held = None
+
+    def pick(self, x, y):
+        picker = vtkCellPicker()
+        picker.SetTolerance(0.0005)
+        return picker if picker.Pick(x, y, 0, self.renderer) else None
 
     def pick_node(self, obj, event):
         if self.reference is None:
             return
-        x, y = obj.GetEventPosition()
-        picker = vtkCellPicker()
-        picker.SetTolerance(0.0005)
-        if picker.Pick(x, y, 0, self.renderer) and picker.GetPointId() >= 0:
+        picker = self.pick(*obj.GetEventPosition())
+        if picker and picker.GetPointId() >= 0:
             self.select_point(picker.GetPointId())
+
+    def pointer(self, event):
+        """Position from the center of the view, in view heights with y up."""
+        at = event.position()
+        x, y = at.x() - self.width() / 2, self.height() / 2 - at.y()
+        return x / self.height(), y / self.height()
+
+    def look(self):
+        camera = self.camera
+        focus = np.array(camera.focal_point)
+        axes = arcball.axes(np.array(camera.position) - focus, camera.up)
+        return arcball.View(focus, axes, 2 * camera.parallel_scale)
+
+    def look_from(self, view):
+        focus, axes, height = view
+        distance = self.camera.distance
+        self.camera_position = [focus + distance * axes[:, 2], focus, axes[:, 1]]
+        self.camera.parallel_scale = height / 2
+        self.reset_camera_clipping_range()
+        self.render()
+
+    def mousePressEvent(self, event):
+        # The right button keeps the VTK behaviour: probe a node, drag to zoom.
+        if event.button() == Qt.RightButton:
+            super().mousePressEvent(event)
+        else:
+            self.dragging, self.held = True, None
+            self.mouseMoveEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not self.dragging:
+            super().mouseMoveEvent(event)
+            return
+        gesture = GESTURES.get((event.buttons(), event.modifiers()))
+        point = self.pointer(event)
+        if self.held is None or self.held[0] != gesture:
+            # A key pressed during a drag starts the new gesture from here.
+            self.held = gesture, point, self.look()
+        elif gesture:
+            _, start, view = self.held
+            self.look_from(gesture(view, start, point))
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.RightButton:
+            super().mouseReleaseEvent(event)
+        else:
+            self.dragging = bool(event.buttons() & ~Qt.RightButton)
+        self.held = None
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            self.mousePressEvent(event)
+            return
+        x, y = self.pointer(event)
+        width, height = self.render_window.GetSize()
+        picker = self.pick(width / 2 + x * height, height / 2 + y * height)
+        if picker:
+            focus = np.array(picker.GetPickPosition())
+            view = self.look()
+            self.look_from(view._replace(focus=focus, height=view.height / 1.25))
+
+    def wheelEvent(self, event):
+        view, notches = self.look(), event.angleDelta().y() / 120
+        self.look_from(view._replace(height=view.height * 1.2**notches))
+        self.held = None
+        event.accept()
 
     def select_point(self, i):
         self.selected = i
@@ -91,6 +171,7 @@ class Viewer(QtInteractor):
 
     def orient(self, direction):
         self.direction = direction
+        self.held = None
         direction, up = {
             "Upright": [(-1, 0.35, 0.61), (0, 1, 0)],
             "Front": [(-1, 0, 0), (0, 1, 0)],

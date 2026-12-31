@@ -41,6 +41,8 @@ def normals(triangles):
 
 def spans(model, part):
     v, f = part
+    # Roofs on the shelf and crown run in other directions than those on the panels.
+    turned = model.p["open_shelf"] or model.p["open_crown"]
     nz = np.concatenate(
         [normals(v[f[i : i + 100000]])[:, 2] for i in range(0, len(f), 100000)]
     )
@@ -71,6 +73,9 @@ def spans(model, part):
                 if (xyz[:, :2].mean(axis=0) - model.crown_center) @ model.n < 0
                 else model.unit(model.rear - 90)
             )
+            if turned:
+                flat = xyz[:, :2] - xyz[:, :2].mean(axis=0)
+                axis = np.linalg.svd(flat, full_matrices=False)[2][0]
             largest = max(largest, np.ptp(xyz[:, :2] @ axis))
         result.append(float(largest))
     return result

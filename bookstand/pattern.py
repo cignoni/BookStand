@@ -1,7 +1,7 @@
 """Symmetric curved Voronoi openings on both physical panels."""
 
 from .packing import tangent_circles
-from .profile import sag
+from .profile import crown_radius, sag
 from shapely.affinity import scale
 import numpy as np
 from scipy.optimize import minimize_scalar
@@ -23,6 +23,16 @@ LEAST = 3
 # Height of the diamonds over their width. Sides at exactly 45° would join the
 # roofs of the print, these are near 47°.
 DIAMOND = 0.94
+# Distance between the rows of openings in the shelf and over the crown, in mm.
+SHELF_PITCH, CROWN_PITCH = 11, 10
+# Longest roof over the crown, in mm. Bridges on a curve sag more.
+CROWN_TARGET = 4.95
+# Column width that the pitches above are made for, in mm.
+COLUMN = 14.2
+# Openings in the shelf and crown with a longer roof than this are left out, in mm.
+ROOF = 7.7
+# Lloyd passes for shelf and crown when the panels use another pattern.
+EVEN = 4
 
 
 def flip(p, z):
@@ -151,6 +161,84 @@ def design(model):
             z,
         ]
 
+    b5, b6 = model.breaks[5:7]
+    middle, half = (b5 + b6) / 2, (b6 - b5) / 2
+
+    def over(x, z):
+        """Sheet positions of true lengths measured from the middle of the crown."""
+        k = crown_radius(model, z) / model.crown
+        ratio = 1 + gain * sag(model, z, CROWN_DROP) / blend
+        d = abs(x)
+        inside = np.minimum(d, half * k) / k
+        return middle + np.sign(x) * (inside + np.maximum(0, d - half * k) / ratio)
+
+    def strip(lo, hi, pitch, target, slope, lean=lambda q: q):
+        """Even openings between two curves across the stand, as on the grid."""
+        z = np.linspace(4, model.width - 4, 101)
+        frame = Polygon([*zip(lo(z), z), *zip(hi(z)[::-1], z[::-1])])
+        # Narrow columns get lower rows, so that openings keep their proportions.
+        pitch *= min(1, (model.width - 8) / ACROSS / COLUMN)
+        seeds = []
+        for j in range(ACROSS):
+            for i in range(20):
+                h = 4 + (model.width - 8) * (j + 0.5 + (-1) ** i * 0.23) / ACROSS
+                a, b = lo(np.array([h]))[0], hi(np.array([h]))[0]
+                n = max(1, round((b - a) / pitch))
+                if i < n:
+                    seeds.append((i, a + (i + 0.5) * (b - a) / n, h))
+        # Row by row, which fixes the order of the random shifts.
+        pts = np.array(sorted(seeds, key=lambda q: q[0]))[:, 1:]
+        pts = pts + np.random.default_rng([p["seed"], 7]).uniform(-1, 1, pts.shape)
+        regions = relax(pts, frame, p["lloyd"] if regular else EVEN)
+        found = [opening(smooth(q), target, slope, False) for q in regions]
+
+        def fits(q):
+            r = lean(q)
+            return max(roof_stats(r, 1), roof_stats(flip(r, 0), 1)) <= ROOF
+
+        # The few that cannot be printed stay solid.
+        return [q for q in found if q is not None and fits(q)]
+
+    def shelf():
+        """The strip next to the back stays solid for thin books and the bend."""
+        lo = model.breaks[2] + (1 if p["front"] else 5)
+        hi = model.breaks[3] - 5
+        return strip(
+            lambda z: np.full_like(z, lo),
+            lambda z: np.full_like(z, hi),
+            SHELF_PITCH,
+            TARGET,
+            slope,
+        )
+
+    def crown():
+        """Openings over the bend, from one panel frame to the other."""
+
+        def edge(z):
+            return half * crown_radius(model, z) / model.crown + 5
+
+        # The falling crown tilts roofs, so steeper edges count there.
+        target = min(TARGET, CROWN_TARGET)
+        result = []
+
+        def sheared(q):
+            """Shape on the finished stand, where the crown falls to the sides."""
+            x, z = np.array(q.exterior.coords).T
+            fall = gain * sag(model, z, CROWN_DROP)
+            return Polygon(np.c_[x - np.sign(q.centroid.x) * fall, z])
+
+        for q in strip(lambda z: -edge(z), edge, CROWN_PITCH, target, 1.4, sheared):
+            x, z = np.array(q.segmentize(0.55).exterior.coords).T
+            result.append(Polygon(np.c_[over(x, z), z]).simplify(0.007))
+        return result
+
+    def relax(pts, frame, passes):
+        """Voronoi cells after some Lloyd passes."""
+        for k in range(passes + 1):
+            regions = voronoi(pts, frame)
+            pts = np.array([q.centroid.coords[0] for q in regions])
+        return regions
+
     def grid(spec):
         foot, top, sign, _ = spec
         seeds = []
@@ -224,10 +312,7 @@ def design(model):
                 pts = uniform(frame, p["points"], rng)
             else:
                 pts = poisson_disk(frame, p["distance"], rng)
-        for k in range(p["lloyd"] + 1):
-            regions = voronoi(pts, frame)
-            pts = np.array([p.centroid.coords[0] for p in regions])
-        return [smooth(q) for q in regions]
+        return [smooth(q) for q in relax(pts, frame, p["lloyd"])]
 
     def smooth(cell):
         p = cell.buffer(-WEB / 2)
@@ -245,11 +330,11 @@ def design(model):
             return None
         return round_loop(overlap(z), z, SIGMA), z
 
-    def opening(shape):
+    def opening(shape, TARGET=TARGET, slope=slope, round_=p["pattern"] == "circles"):
         if shape is None:
             return None
         q, z = shape
-        if p["pattern"] == "circles":
+        if round_:
             return q  # Its shape already sets the roof.
         if roof_stats(q, slope) > TARGET:
             # A parabolic cap has unit slope at +/-R. Round the joins too.
@@ -259,7 +344,9 @@ def design(model):
             if not regular:
                 # Uneven cells lean, so put the cap on the middle of their top.
                 peak = q.intersection(box(a, d - 0.05, c, d)).centroid.x
-            for radius in (3.15, 2.85, 2.55, 2.25):
+            # A roof over the curved crown sags more, so it may be shorter still.
+            tight = (1.95, 1.7) if TARGET <= CROWN_TARGET else ()
+            for radius in (3.15, 2.85, 2.55, 2.25, *tight):
                 y = d - (x - peak) ** 2 / (2 * radius)
                 base = min(b - 30, y.min() - 1)
                 upper = Polygon([*zip(x, y), (c, base), (a, base)])
@@ -278,7 +365,8 @@ def design(model):
     openings = [opening(q) for spec in panels for q in shapes(spec)]
     holes = [q for q in openings if q is not None]
 
-    return [
+    extra = (shelf() if p["open_shelf"] else []) + (crown() if p["open_crown"] else [])
+    return extra + [
         Polygon(warp(np.array(p.segmentize(0.55).exterior.coords), True)).simplify(
             0.007
         )

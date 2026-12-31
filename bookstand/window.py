@@ -106,7 +106,7 @@ class Studio(QMainWindow):
         body.addWidget(panel)
         left = QVBoxLayout(panel)
         left.setContentsMargins(15, 15, 15, 15)
-        self.heading = QLabel("18   /   Equal spacing")
+        self.heading = QLabel("Light stand")
         self.heading.setObjectName("heading")
         left.addWidget(self.heading)
         self.count = QLabel()
@@ -185,10 +185,11 @@ class Studio(QMainWindow):
             group.addStretch()
         self.analysis = Analysis(self)
         self.tabs.addTab(self.analysis, "FEM")
-        self.resetbutton = button(
-            "Restore experiment 18", lambda: self.apply(project.DEFAULT)
-        )
-        left.addWidget(self.resetbutton)
+        self.resetbutton = button("Light stand", lambda: self.apply(project.DEFAULT))
+        self.resetbutton.setToolTip("Restore the default design")
+        self.oldbutton = button("Experiment 18", lambda: self.apply(project.REFERENCE))
+        self.oldbutton.setToolTip("Restore the earlier, taller and heavier design")
+        row(left, self.resetbutton, self.oldbutton)
         right = QVBoxLayout()
         body.addLayout(right, 1)
         self.scene = QComboBox()
@@ -359,9 +360,11 @@ class Studio(QMainWindow):
             self.stop()
         p = self.parameters()
         self.heading.setText(
-            "18   /   Equal spacing"
+            "Light stand"
             if p == project.DEFAULT
-            else "18   /   Custom variation"
+            else "18   /   Equal spacing"
+            if p == project.REFERENCE
+            else "Custom variation"
         )
         count = project.openings(p)
         self.count.setText(
@@ -420,7 +423,7 @@ class Studio(QMainWindow):
         self.progress.setVisible(flag)
         self.cancelbutton.setVisible(flag)
         # First, because the FEM buttons report as disabled while their tab is.
-        for w in [self.tabs, self.resetbutton, self.openbutton]:
+        for w in [self.tabs, self.resetbutton, self.oldbutton, self.openbutton]:
             w.setEnabled(not (flag and self.mode != "preview"))
         self.analysis.run.setEnabled(not flag and self.last == self.parameters())
         self.analysis.reopen.setEnabled(self.analysis.run.isEnabled())
@@ -539,7 +542,9 @@ class Studio(QMainWindow):
                         if self.camera.currentText() != "Logo":
                             self.view.fit()
                 self.status.setText(
-                    "Ready    ·    Drag to orbit   /   Shift + drag to pan   /   Scroll to zoom"
+                    "Ready    ·    Drag to rotate   /   "
+                    f"{'Cmd' if sys.platform == 'darwin' else 'Ctrl'} + drag to pan   /   "
+                    "Scroll to zoom   /   Double-click to center"
                 )
         except Exception as error:
             self.status.setText(
