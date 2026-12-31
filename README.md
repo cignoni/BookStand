@@ -1,6 +1,6 @@
 # BookStand Studio
 
-A local PySide6 and PyVista editor for a one-piece, sideways-printed book stand. The default is a light stand of 84 g, 160 mm high, with 343 curved openings that continue over the shelf and the crown, walls thickened only where the [structural calculation](doc/FEM.md#light-stand) needs it, and a flush, two-material Officina Falesiana monogram. It derives from [experiment 18](Experiments/18-equal-spacing/README.md), 115 g and 183 mm high, which one button restores.
+A local PySide6 and PyVista editor for a one-piece, sideways-printed book stand. The default is a light stand of 79 g, 160 mm high, with 343 curved openings that continue over the shelf and the crown, side ribs and walls thickened only where the [structural calculation](doc/FEM.md#side-ribs) needs it, and a flush, two-material Officina Falesiana monogram. It derives from [experiment 18](Experiments/18-equal-spacing/README.md), 115 g and 183 mm high, which one button restores.
 
 ![BookStand Studio editing the light stand](doc/editor.png)
 

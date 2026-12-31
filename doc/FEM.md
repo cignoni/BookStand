@@ -49,7 +49,7 @@ The stress field is von Mises stress from recovered nodal tensors. P99 uses boun
 
 ## Light stand
 
-The default since project version 6. Its walls were found by redistributing thickness for the least weight. The strain energy in 83 strips along the sheet predicts how movement changes with thickness, as its inverse cube, and surface stress as its inverse square. A constrained minimization changes 30 thickness values, the solid model is solved again, and this repeats until the prediction holds. The limits were:
+The default from project version 6 to 8, now without the [side ribs](#side-ribs) of the default. Its walls were found by redistributing thickness for the least weight. The strain energy in 83 strips along the sheet predicts how movement changes with thickness, as its inverse cube, and surface stress as its inverse square. A constrained minimization changes 30 thickness values, the solid model is solved again, and this repeats until the prediction holds. The limits were:
 
 - movement at most 1.5 times that of experiment 18, for each book, gripping and sliding;
 - peak stress at most that of experiment 18, for each book, on the quick mesh;
@@ -77,6 +77,30 @@ Quick settings unless noted, CalculiX 2.21 on Linux with one thread.
 | Gente di Piombino, 2.5 mm mesh, 2 layers | 4.24 | 1.43 | 7.11 | 17.56 |
 
 The tables below give the same loads on experiment 18. On the finer mesh the peak for Gente di Piombino is 7% above that of experiment 18. Two books outside the search exceed its peak on the quick mesh when sliding, Ghost in the Shell and Allegro ma non troppo, both far below the others. Sliding assumes no friction. The rear foot holds with a friction coefficient of about 0.1 to 0.2, depending on the book.
+
+## Side ribs
+
+On the light stand the side borders of the front panel carry about 1.5 MPa under L'arte del fumetto, more than the ribs between the openings, and the peak lies at the corners of the lowest openings, just above the bend. These runs compare ways to strengthen them on the staggered grid. Book 1 is L'arte del fumetto, book 2 Gente di Piombino.
+
+| Change | Weight g | Book 1 grip | Book 1 slide | Book 2 grip | Book 2 slide |
+|---|---:|---:|---:|---:|---:|
+| None | 84.4 | 2.68 MPa, 1.25 mm | 2.64, 4.15 | 4.18, 1.45 | 6.64, 17.62 |
+| Borders up to 4 mm wider, lower front | 84.8 | 2.48, 1.21 | 2.45, 4.16 | 3.80, 1.39 | 6.64, 17.64 |
+| Lower front 0.3 mm thicker everywhere | 85.4 | 2.41, 1.20 | 2.41, 4.09 | 3.67, 1.39 | 6.60, 17.45 |
+| Ribs of 2 mm, lower front | 85.4 | 2.41, 1.07 | 2.41, 4.30 | 3.36, 1.19 | 6.64, 17.72 |
+| Ribs of 2.5 mm, whole side, thinner panels (default) | 79.1 | 2.50, 1.10 | 2.48, 1.65 | 3.94, 1.46 | 5.76, 7.47 |
+
+Ribs on the lower front help when the rear foot grips. When it slides, the crown and the rear leg bend, and only ribs along the whole side help. They are stiff enough for the panels to lose 40% of their thickness, down to the minimum of 1.65 mm. The first version, with an even 60% of the light profile, had a higher peak at the crown, so more is kept there.
+
+The other patterns gain in the same way. Peaks are for the light stand and for the default, both with the pattern of the panels in shelf and crown.
+
+| Pattern | Weight g | Book 1 grip MPa | Book 1 slide mm | Book 2 slide MPa |
+|---|---:|---:|---:|---:|
+| Diamonds | 76.6 → 72.9 | 4.33 → 4.75 | 5.38 → 1.75 | 9.19 → 6.32 |
+| Packed circles, 9 mm | 86.3 → 80.4 | 2.19 → 2.28 | 4.66 → 1.80 | 6.15 → 5.89 |
+| Poisson disk | 98.2 → 90.2 | 2.93 → 2.51 | 3.98 → 1.67 | 6.41 → 6.56 |
+
+These are quick settings. With the 2.5 mm mesh and two layers the default gives 2.64 MPa and 1.10 mm for book 1 gripping, and 7.03 MPa and 7.48 mm for book 2 sliding.
 
 ## Experiment 18 reference run
 

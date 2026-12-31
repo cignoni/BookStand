@@ -6,8 +6,8 @@ The package runs from the project root. It reads the shared SVG and archived PLY
 
 | Module | Responsibility |
 |---|---|
-| project | Parameter names, units, bounds, defaults, explanations and JSON version 8 |
-| profile | Right-angle shelf, tangent bends, light and reference thickness ramps, crown and lip deformation |
+| project | Parameter names, units, bounds, defaults, explanations and JSON version 9 |
+| profile | Right-angle shelf, tangent bends, light and reference thickness ramps, side ribs, crown and lip deformation |
 | pattern | Diamonds, circles, and Voronoi cells of grid, random or Poisson-disk sites on the curved outline, openings in the shelf and over the crown, Lloyd relaxation, local mirroring, Gaussian curve smoothing and conditional parabolic caps |
 | packing | Tangent circles that fill a panel, and the passes that pack them |
 | surface | Gmsh triangulation, two-sided extrusion and Laplacian rib profiles |
@@ -20,7 +20,7 @@ The package runs from the project root. It reads the shared SVG and archived PLY
 | arcball | View rotation, pan and zoom, computed without Qt or VTK |
 | viewer, window | PyVista camera and fields, PySide6 controls, process lifecycle and file dialogs |
 
-The 32 controls vary the profile, lattice and finish. Four are switches, for the front lip, the logo and the openings in the shelf and crown. Four are choices, for the pattern, large circular openings, the pattern of the shelf and crown, and the wall profile. Controls without effect on the chosen pattern are hidden.
+The 34 controls vary the profile, lattice and finish. Four are switches, for the front lip, the logo and the openings in the shelf and crown. Five are choices, for the pattern, large circular openings, the pattern of the shelf and crown, the wall profile and the length of the side ribs. Controls without effect on the chosen pattern are hidden.
 
 - **Height** runs from the table to the middle of the crown and sets the length of the back. 183 gives the back length of experiment 18. The finished mesh is within 0.8 mm of it, depending on panel thickness. Version 1 files had a fixed back length. Opening one computes the matching height from its tilt and switches lip and logo on.
 - **Crown drop** goes up to half the height. The top edge is a circular arc while its slope at the sides stays below 0.92. Deeper drops keep that slope on straight flanks around a smaller arc, so the crown stays under 45° in the sideways print up to about 3/8 of the width. Beyond that the flanks must be steeper and need supports. The drop is spread over more of the panels when it is deep, so that they do not fold.
@@ -42,7 +42,10 @@ The 32 controls vary the profile, lattice and finish. Four are switches, for the
   - The shelf openings end 5 mm before the bend next to the back. Thin books rest on this strip, and the peak stress is in the bend.
   - With the staggered grid, the crown openings lie between the frames of the two panels, in true lengths on the finished crown, whose radius grows towards the sides. They cross both folds. Their roofs are aimed at 4.95 mm, because a bridge on a curve sags more.
   - Openings of the staggered grid in the shelf and crown whose estimated roof on the finished stand exceeds 7.7 mm stay solid. This happens where a deep crown falls steeply.
-- **Wall profile** chooses how thickness varies from the lip to the rear foot. *Light* comes from the [structural study](FEM.md#light-stand). *Experiment 18* is the earlier ramp, used by files up to version 5.
+- **Wall profile** chooses how thickness varies from the lip to the rear foot. *Light* comes from the [structural study](FEM.md#light-stand). *Light with side ribs* keeps 60% of it on the panels and 72% at the crown, but at least 1.65 mm, and is meant for ribs of about 2.5 mm along the whole side. *Experiment 18* is the earlier ramp, used by files up to version 5.
+- **Side ribs** thickens the two side borders, only on the face away from the book, so the book still rests on a flat face. The ribs start behind the line where the lower bend touches the table. **Rib length** ends them before the rear foot, or fades them out over the lower 60% of the front panel. Files up to version 8 open without ribs.
+  - Each rib slopes down to the panel at about 30°, over 2.7 mm per mm of height. A steeper slope lengthens the roofs of the openings that cut it.
+  - The crown already leans over in the sideways print, so the slope is gentler there. Under a deep crown it would get wider than 20 mm, and the rib gets lower instead.
 - **Front lip** off ends the shelf in a rounded edge at the same depth, which also removes the logo. **Logo** off removes the inlay and the rise behind it, as in experiment 15.
 
  Panel thickness scales the wall profile with a transition at the feet. Rim rounding scales the displacement from the 64-pass kernel. Roof target controls the correction of planar cells before rounding. Export checks connected downward patches shallower than 45° on the final outer surface against 8 mm. With an open shelf or crown each roof is measured along its own direction, otherwise along the panels. This is a geometric warning, not a hard optimization constraint. The logo colour is represented by a separate solid sharing the body's interface. Single-material STL uses the continuous exterior.
@@ -51,7 +54,7 @@ The 32 controls vary the profile, lattice and finish. Four are switches, for the
 
 The window debounces edits for 280 ms. A QProcess starts a fresh worker with a parameter snapshot. New edits cancel stale preview jobs. Exports lock geometry controls and copy a completed file to the destination using a temporary sibling and replace. The rough viewport and the full model use the same site generation. The preview refines the lip around the logo, coarsens the perimeter and uses four intervals around the rim. Export uses quadratic surface refinement and sixteen intervals. The preview mass is indicative. Solid PLA uses 1.24 g/cm³.
 
-The light stand has 343 openings, 84.475 g, 109.83 × 160.24 × 150 mm and 7.04 / 6.97 mm maximum roof spans. Experiment 18 reference values are 280 openings, 114.924 g, 116.71 × 183.14 × 150 mm and 7.01 / 7.09 mm maximum projected roof spans. Inspect new parameter combinations in the slicer. Directed-edge, Euler and volume checks do not exclude every self-intersection. 3MF files keep the usual position on a 256 mm bed and centre a stand that would leave it. The largest one, 234 × 240 mm, leaves no room for a prime tower. Batch layout and physical validation remain outside this prototype.
+The light stand has 343 openings, 79.344 g, 109.83 × 159.80 × 150 mm and 7.18 / 7.22 mm maximum roof spans. Experiment 18 reference values are 280 openings, 114.924 g, 116.71 × 183.14 × 150 mm and 7.01 / 7.09 mm maximum projected roof spans. Inspect new parameter combinations in the slicer. Directed-edge, Euler and volume checks do not exclude every self-intersection. 3MF files keep the usual position on a 256 mm bed and centre a stand that would leave it. The largest one, 234 × 240 mm, leaves no room for a prime tower. Batch layout and physical validation remain outside this prototype.
 
 A worker can also be run from the root using a scratch directory with a project saved as design.json. Each run replaces its output files within that directory.
 

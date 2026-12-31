@@ -298,6 +298,7 @@ class Studio(QMainWindow):
             (p["front"], ["lip", "logo"]),
             (project.has_logo(p), ["stroke", "depth"]),
             (p["open_shelf"], ["shelf_size"]),
+            (p["rib"] > 0, ["rib_length"]),
             (p["open_shelf"] or p["open_crown"], ["zones"]),
         ]:
             for key in keys:

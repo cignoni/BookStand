@@ -43,6 +43,29 @@ LIGHT = np.array([
     (434.51, 2.4),
 ])  # fmt: skip
 
+# With side ribs the panels keep this share of the light profile, but at least 1.65 mm.
+# The full thickness remains at the lower bend and the rear foot, and more at the crown.
+RIBBED = np.array([
+    (73.7, 1),
+    (87.7, 0.6),
+    (190, 0.6),
+    (215, 0.72),
+    (245, 0.72),
+    (270, 0.6),
+    (418, 0.6),
+    (434.51, 1),
+])  # fmt: skip
+# Width of a side rib at full height, and of its slope per mm of height. The slope
+# stays under 45° in the sideways print, and openings that cut it keep short roofs.
+RIB_WIDTH, RIB_SLOPE = 1.5, 2.7
+# Widest slope, in mm. Under a deep crown the ribs get lower instead.
+RIB_REACH = 20
+
+
+def smooth(x):
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
+
 
 def profile(p):
     lean, shelf, width = p["lean"], p["shelf"], p["width"]
@@ -163,15 +186,36 @@ def profile(p):
         v = np.array(values)
         t = (s - a[i]) / (a[i + 1] - a[i])
         base = v[i] + (v[i + 1] - v[i]) * t * t * (3 - 2 * t)
-        if p["ramp"] == "light":
+        if p["ramp"] != "reference":
             light = PchipInterpolator(*LIGHT.T)
             base = np.where(s < LIGHT[0, 0], base, light(np.maximum(s, LIGHT[0, 0])))
+        if p["ramp"] == "ribbed":
+            base = np.maximum(base * np.interp(s, *RIBBED.T), np.minimum(base, 1.65))
         factor = np.interp(
             original,
             [breaks[4], breaks[4] + 12, breaks[-1] - 12, breaks[-1]],
             [1, p["wall"] / 100, p["wall"] / 100, 1],
         )
         return base * factor
+
+    def rib(s, z):
+        """Extra thickness of the side borders, all on the face away from the book."""
+        if not p["rib"]:
+            return np.zeros_like(s)
+        # Start behind the line where the lower bend touches the table.
+        start = breaks[3] + bend * np.radians(lean + 25)
+        along = smooth((s - start) / (breaks[4] + 1 - start))
+        if p["rib_length"] == "full":
+            along = along * smooth((breaks[7] - 5 - s) / 35)
+        else:
+            along = along * smooth(1 - (s - breaks[4]) / (0.6 * length(T - B)))
+        # The crown already leans over in the print, so the slope there is gentler.
+        away = np.maximum(np.maximum(breaks[5] - s, s - breaks[6]), 0)
+        tilt = steep * smooth(1 - away / 20)
+        room = (1 - tilt) / RIB_SLOPE
+        ramp = np.minimum(p["rib"] / room, RIB_REACH)
+        inside = np.minimum(z, width - z) - RIB_WIDTH
+        return ramp * room * along * smooth(1 - inside / ramp)
 
     # Lowering the crown slides the tangent points along both panels.
     back = unit(90 + rear)
@@ -182,7 +226,7 @@ def profile(p):
     slide = (bisector @ u) / (-bisector[1] - growth)
     blend = min(max(78, -slide * p["drop"] / 0.45), length(T - B), length(F - D))
 
-    return SimpleNamespace(
+    model = SimpleNamespace(
         back=back,
         bisector=bisector,
         growth=growth,
@@ -203,8 +247,12 @@ def profile(p):
         bend=bend,
         curve=curve,
         t=thickness,
+        rib=rib,
         p=p,
     )
+    # Slope of the crown at the two sides.
+    steep = -np.diff(sag(model, np.array([0, 0.1]), p["drop"]))[0] / 0.1
+    return model
 
 
 def sag(model, z, drop):

@@ -53,8 +53,11 @@ def rim_mapping(model, holes, draft=False):
             * [1, -1]
             / 0.0002
         )
-        half = model.t(s) / 2
-        original = np.c_[model.curve(s) + normal * (half * factor)[:, None], z]
+        rib = model.rib(s, z)
+        half = (model.t(s) + rib) / 2
+        original = np.c_[
+            model.curve(s) + normal * (half * factor + rib / 2)[:, None], z
+        ]
         if not strength:
             return original
         d, idx = tree.query(uv, distance_upper_bound=1.65)

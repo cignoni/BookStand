@@ -12,6 +12,7 @@ from bookstand.inlay import mark
 from bookstand.package import BED, place
 from bookstand.packing import tangent_circles
 from bookstand.pattern import design, ellipse, ellipse_height, poisson_disk, roof_stats
+from bookstand.surface import rim_mapping
 from bookstand.worker import check, spans, stl
 
 
@@ -23,6 +24,7 @@ ADDED = {
     6: ("open_shelf", "open_crown", "ramp"),
     7: ("packing",),
     8: ("shelf_size", "zones"),
+    9: ("rib", "rib_length"),
 }
 
 
@@ -71,7 +73,8 @@ class TestDesign(unittest.TestCase):
 
     def test_version_2(self):
         """Older projects keep their pattern, the closed shelf and crown, and their walls."""
-        v7 = {k: v for k, v in project.REFERENCE.items() if k not in ADDED[8]}
+        v8 = {k: v for k, v in project.REFERENCE.items() if k not in ADDED[9]}
+        v7 = {k: v for k, v in v8.items() if k not in ADDED[8]}
         v6 = {k: v for k, v in v7.items() if k not in ADDED[7]}
         v5 = {k: v for k, v in v6.items() if k not in ADDED[6]}
         v4 = {k: v for k, v in v5.items() if k not in ADDED[5]}
@@ -81,6 +84,10 @@ class TestDesign(unittest.TestCase):
             path = Path(d) / "old.json"
             path.write_text(json.dumps(dict(bookstand=2, design=dict(old, rows=12))))
             self.assertEqual(project.load(path), dict(project.REFERENCE, rows=12))
+            v8 = dict(v8, open_shelf=True, open_crown=True, ramp="light", zones="same")
+            path.write_text(json.dumps(dict(bookstand=8, design=v8)))
+            self.assertEqual(project.load(path), {**project.REFERENCE, **v8})
+            self.assertEqual(project.load(path)["rib"], 0)
             v7 = dict(
                 v7, open_shelf=True, open_crown=True, pattern="circles", packing=5
             )
@@ -235,7 +242,7 @@ class TestDesign(unittest.TestCase):
     def test_preview(self):
         for p, euler, grams in [
             (project.REFERENCE, -558, 114.924),
-            (project.DEFAULT, -684, 84.475),
+            (project.DEFAULT, -684, 79.344),
         ]:
             body, inlay, outer = build(p)
             for part, number in [(body, euler), (outer, euler), (inlay, 4)]:
@@ -308,10 +315,45 @@ class TestDesign(unittest.TestCase):
                     check(part, 2 - 2 * len(holes))
                 longest = max(spans(model, outer))
                 if longest > 8:
+                    # The preview mesh is coarse, so measure the export.
+                    longest = max(spans(model, build(p, False, holes=holes)[2]))
+                if longest > 8:
                     # Only an opening of the panels may be longer, as before.
                     closed = dict(p, open_shelf=False, open_crown=False)
                     before = max(spans(profile(closed), build(closed)[2]))
                     self.assertLess(longest, before + 0.05)
+
+    def test_side_ribs(self):
+        """Ribs are printable, stay off the table and leave the book's side flat."""
+        for change in [
+            dict(rib=3.0),
+            dict(rib_length="front", ramp="light"),
+            dict(rib=3.0, pattern="circles", drop=50.0),
+            dict(rib=3.0, width=100, height=240.0, lean=7, drop=37.0, wall=120),
+        ]:
+            with self.subTest(change):
+                p = dict(project.DEFAULT, **change)
+                model = profile(p)
+                holes = design(model)
+                outer = build(p, False, holes=holes)[2]
+                check(outer, 2 - 2 * len(holes))
+                self.assertLess(max(spans(model, outer)), 8)
+                plain = profile(dict(p, rib=0.0))
+                low = [build(q, holes=holes)[2][0] for q in (p, dict(p, rib=0.0))]
+                self.assertAlmostEqual(low[0][:, 1].min(), low[1][:, 1].min(), places=3)
+                s = np.linspace(0, model.breaks[-1], 300)
+                uv = np.c_[s, np.full(300, 1.0)]
+                front, back = [
+                    [
+                        rim_mapping(m, holes)(uv, np.full(300, k), 0)
+                        for m in (model, plain)
+                    ]
+                    for k in (-1, 1)
+                ]
+                np.testing.assert_allclose(*front)
+                added = np.linalg.norm(back[0] - back[1], axis=1)
+                self.assertGreater(added.max(), 0.5 * p["rib"])
+                self.assertEqual(added[s < model.breaks[3]].max(), 0)
 
     def test_same_pattern(self):
         """The pattern of the panels runs on over the crown and into the shelf."""
@@ -334,7 +376,7 @@ class TestDesign(unittest.TestCase):
         """The crown stays below 45° in the print up to 3/8 of the width."""
         for lean in (7, 30):
             p = dict(project.DEFAULT, width=160, lean=lean, drop=60.0)
-            self.assertLess(max(spans(profile(p), build(p)[2])), 12)
+            self.assertLess(max(spans(profile(p), build(p, False)[2])), 9)
 
     def test_changed_profile(self):
         p = dict(

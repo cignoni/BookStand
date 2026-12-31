@@ -66,9 +66,14 @@ CONTROLS = [
      "Longest nearly flat roof allowed in an opening while printing. Openings above it get a more pointed top. Lower values are easier to print without supports."),
     ("Finish", "rounding", "Rim rounding", 1.0, 0, 1, 0.05, "",
      "How rounded the edges of the ribs are. 0 leaves sharp edges, 1 is fully rounded."),
-    ("Finish", "ramp", "Wall profile", "light",
-     dict(light="Light", reference="Experiment 18"), None, None, "",
-     "How the thickness changes along the stand. Light puts the plastic where the calculation shows that the stand bends, for the least weight. Experiment 18 is the earlier, thicker profile."),
+    ("Finish", "ramp", "Wall profile", "ribbed",
+     dict(ribbed="Light with side ribs", light="Light", reference="Experiment 18"), None, None, "",
+     "How the thickness changes along the stand. Light puts the plastic where the calculation shows that the stand bends, for the least weight. Light with side ribs has thinner panels and needs side ribs of about 2.5 mm along the whole side. Experiment 18 is the earlier, thicker profile."),
+    ("Finish", "rib", "Side ribs", 2.5, 0, 3, 0.25, "mm",
+     "Extra thickness of the two side borders. It is added behind the front panel and inside the stand, so the book still rests on a flat face. 0 leaves the borders as thick as the panels."),
+    ("Finish", "rib_length", "Rib length", "full",
+     dict(full="Whole side", front="Lower front"), None, None, "",
+     "Where the side ribs run. Whole side goes from the lower bend over the crown to the rear foot and makes the stand much stiffer for its weight. Lower front fades out on the front panel, and strengthens only the part that carries most of the load."),
     ("Finish", "wall", "Panel thickness", 100, 85, 120, 1, "%",
      "Thickness of the front and rear panels compared with the chosen wall profile. Thicker panels are stiffer, heavier and slower to print."),
     ("Finish", "logo", "Logo", True, None, None, None, "",
@@ -87,6 +92,7 @@ REFERENCE = dict(
     open_crown=False,
     zones="grid",
     ramp="reference",
+    rib=0.0,
     packing=0,
 )
 # Straight length of the back in experiment 18.
@@ -164,13 +170,13 @@ def validate(p):
 
 def save(path, p):
     Path(path).write_text(
-        json.dumps(dict(bookstand=8, design=validate(p)), indent=2) + "\n"
+        json.dumps(dict(bookstand=9, design=validate(p)), indent=2) + "\n"
     )
 
 
 def load(path):
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or data.get("bookstand") not in range(1, 9):
+    if not isinstance(data, dict) or data.get("bookstand") not in range(1, 10):
         raise ValueError("Unsupported BookStand project")
     p = data.get("design")
     if data["bookstand"] == 1 and isinstance(p, dict):
@@ -189,6 +195,7 @@ def load(path):
         (6, ("open_shelf", "open_crown", "ramp")),
         (7, ("packing",)),
         (8, ("shelf_size", "zones")),
+        (9, ("rib", "rib_length")),
     ]:
         if data["bookstand"] < version and isinstance(p, dict):
             p = {k: REFERENCE[k] for k in keys} | p
