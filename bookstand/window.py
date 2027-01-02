@@ -31,9 +31,10 @@ from . import project
 from .analysis import Analysis
 from .book import caption, illustration
 from .contact import rest, tips
+from .graph import Graph
 from .help import InfoButton, info
 from .picture import Picture
-from .profile import profile
+from .profile import profile, sampled
 from .viewer import Viewer, field
 
 
@@ -128,6 +129,14 @@ class Studio(QMainWindow):
             box = groups[group]
             label = QLabel(name)
             label.setToolTip(info(name, text))
+            if type(d) is list:
+                self.graph = Graph()
+                self.graph.edited.connect(self.redraw_curve)
+                self.graphbutton = QPushButton(name, checkable=True)
+                self.graphbutton.toggled.connect(self.graph.setVisible)
+                self.graphbutton.setToolTip(info(name, text))
+                row(box, self.graphbutton, InfoButton(name, text), None)
+                continue
             if type(d) is bool:
                 check = QCheckBox()
                 check.setObjectName(key)
@@ -246,6 +255,9 @@ class Studio(QMainWindow):
         self.view.probed.connect(self.probe.setText)
         right.addWidget(self.inspect)
         self.inspect.hide()
+        self.graph.pointed.connect(self.view.mark)
+        right.addWidget(self.graph)
+        self.graph.hide()
         self.legend = QLabel()
         self.legend.setWordWrap(True)
         right.addWidget(self.legend)
@@ -277,6 +289,7 @@ class Studio(QMainWindow):
                 p[key] = w.currentData()
             else:
                 p[key] = w.value()
+        p["curve"] = self.graph.values if p["ramp"] == "custom" else []
         return p
 
     def limit(self):
@@ -332,8 +345,17 @@ class Studio(QMainWindow):
             self.applying = False
             self.changed()
 
+    def redraw_curve(self):
+        """Use the curve drawn in the graph."""
+        ramp = self.inputs["ramp"]
+        if ramp.currentData() == "custom":
+            self.changed()
+        else:
+            ramp.setCurrentIndex(ramp.findData("custom"))
+
     def apply(self, p):
         self.applying = True
+        self.graph.values = p["curve"] or self.graph.values
         # Controls come in order, so limits are up to date before they are used.
         for key in self.inputs:
             w = self.inputs[key]
@@ -361,7 +383,11 @@ class Studio(QMainWindow):
         self.analysis.invalidate()
         if self.job:
             self.stop()
+        if not self.graph.values and self.inputs["ramp"].currentData() == "custom":
+            # The first custom curve starts from the profile used until now.
+            self.graph.values = sampled(self.graph.p)
         p = self.parameters()
+        self.graph.show_design(p)
         self.heading.setText(
             "Light stand"
             if p == project.DEFAULT
@@ -426,7 +452,13 @@ class Studio(QMainWindow):
         self.progress.setVisible(flag)
         self.cancelbutton.setVisible(flag)
         # First, because the FEM buttons report as disabled while their tab is.
-        for w in [self.tabs, self.resetbutton, self.oldbutton, self.openbutton]:
+        for w in [
+            self.tabs,
+            self.graph,
+            self.resetbutton,
+            self.oldbutton,
+            self.openbutton,
+        ]:
             w.setEnabled(not (flag and self.mode != "preview"))
         self.analysis.run.setEnabled(not flag and self.last == self.parameters())
         self.analysis.reopen.setEnabled(self.analysis.run.isEnabled())
@@ -633,6 +665,8 @@ class Studio(QMainWindow):
             )
         self.probe.setText("Right-click a point to inspect")
         self.view.draw(reset, unit, self.warp.value())
+        if self.graph.at >= 0:
+            self.view.mark(self.graph.at)
 
     def change_scene(self):
         path = self.scene.currentData()

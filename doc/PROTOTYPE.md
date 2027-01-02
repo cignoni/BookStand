@@ -6,10 +6,11 @@ The package runs from the project root. It reads the shared SVG and archived PLY
 
 | Module | Responsibility |
 |---|---|
-| project | Parameter names, units, bounds, defaults, explanations and JSON version 9 |
+| project | Parameter names, units, bounds, defaults, explanations and JSON version 10 |
 | profile | Right-angle shelf, tangent bends, light and reference thickness ramps, side ribs, crown and lip deformation |
 | pattern | Diamonds, circles, and Voronoi cells of grid, random or Poisson-disk sites on the curved outline, openings in the shelf and over the crown, Lloyd relaxation, local mirroring, Gaussian curve smoothing and conditional parabolic caps |
 | packing | Tangent circles that fill a panel, and the passes that pack them |
+| graph | Graph of the wall thickness, and its editing |
 | surface | Gmsh triangulation, two-sided extrusion and Laplacian rib profiles |
 | inlay | SVG letter, concentric copyleft symbol and complementary print volumes |
 | engine, worker, package | Geometry orchestration, metrics, topology checks, bridge checks and STL or 3MF writing |
@@ -20,7 +21,7 @@ The package runs from the project root. It reads the shared SVG and archived PLY
 | arcball | View rotation, pan and zoom, computed without Qt or VTK |
 | viewer, window | PyVista camera and fields, PySide6 controls, process lifecycle and file dialogs |
 
-The 34 controls vary the profile, lattice and finish. Four are switches, for the front lip, the logo and the openings in the shelf and crown. Five are choices, for the pattern, large circular openings, the pattern of the shelf and crown, the wall profile and the length of the side ribs. Controls without effect on the chosen pattern are hidden.
+The 35 controls vary the profile, lattice and finish. Four are switches, for the front lip, the logo and the openings in the shelf and crown. Five are choices, for the pattern, large circular openings, the pattern of the shelf and crown, the wall profile and the length of the side ribs. One is a curve, drawn in a graph. Controls without effect on the chosen pattern are hidden.
 
 - **Height** runs from the table to the middle of the crown and sets the length of the back. 183 gives the back length of experiment 18. The finished mesh is within 0.8 mm of it, depending on panel thickness. Version 1 files had a fixed back length. Opening one computes the matching height from its tilt and switches lip and logo on.
 - **Crown drop** goes up to half the height. The top edge is a circular arc while its slope at the sides stays below 0.92. Deeper drops keep that slope on straight flanks around a smaller arc, so the crown stays under 45° in the sideways print up to about 3/8 of the width. Beyond that the flanks must be steeper and need supports. The drop is spread over more of the panels when it is deep, so that they do not fold.
@@ -43,6 +44,11 @@ The 34 controls vary the profile, lattice and finish. Four are switches, for the
   - With the staggered grid, the crown openings lie between the frames of the two panels, in true lengths on the finished crown, whose radius grows towards the sides. They cross both folds. Their roofs are aimed at 4.95 mm, because a bridge on a curve sags more.
   - Openings of the staggered grid in the shelf and crown whose estimated roof on the finished stand exceeds 7.7 mm stay solid. This happens where a deep crown falls steeply.
 - **Wall profile** chooses how thickness varies from the lip to the rear foot. *Light* comes from the [structural study](FEM.md#light-stand). *Light with side ribs* keeps 60% of it on the panels and 72% at the crown, but at least 1.65 mm, and is meant for ribs of about 2.5 mm along the whole side. *Experiment 18* is the earlier ramp, used by files up to version 5.
+- **Thickness curve** shows a graph of the wall thickness below the stand, from the front edge to the rear foot, without the side ribs. Pointing at it outlines the same section on the stand.
+  - Dragging a point copies the current profile into a *Custom curve* of 33 thicknesses between 1.2 and 5 mm, and changes that. The points sit closer together where the built-in profiles bend, and the copy is within 0.15 mm of them, or 0.11 mm for the two light ones. Neighbours within 35 mm follow with a smooth weight.
+  - The values are thicknesses at 100% **Panel thickness**. Their positions stretch with the stand like the built-in profiles. The lip and the end of the rear foot are fixed, because the logo and the rounded edge need them.
+  - Another wall profile leaves the curve out of the design file. The app keeps it until it closes, and *Custom curve* brings it back.
+  - A hand-drawn curve has no strength check of its own. Use **Run FEM**.
 - **Side ribs** thickens the two side borders, only on the face away from the book, so the book still rests on a flat face. The ribs start behind the line where the lower bend touches the table. **Rib length** ends them before the rear foot, or fades them out over the lower 60% of the front panel. Files up to version 8 open without ribs.
   - Each rib slopes down to the panel at about 30°, over 2.7 mm per mm of height. A steeper slope lengthens the roofs of the openings that cut it.
   - The crown already leans over in the sideways print, so the slope is gentler there. Under a deep crown it would get wider than 20 mm, and the rib gets lower instead.

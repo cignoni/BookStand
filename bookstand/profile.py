@@ -55,6 +55,15 @@ RIBBED = np.array([
     (418, 0.6),
     (434.51, 1),
 ])  # fmt: skip
+# Positions of a custom curve, in the coordinates of LIGHT. They follow the bends of
+# the profiles above, to start from any of them. The ends are fixed.
+CURVE = np.array([
+    18, 30, 44, 57.9, 65.7, 73.7, 80.5, 87.7, 96, 104.9, 118.4, 131.8,
+    145.3, 158.7, 172.2, 185.6, 199.1, 212.5, 226, 238.9, 248.9, 258.8,
+    272, 286.6, 301.2, 315.8, 330.4, 345, 359.6, 374.2, 388.8, 403.4,
+    418, 428, 434.51,
+])  # fmt: skip
+
 # Width of a side rib at full height, and of its slope per mm of height. The slope
 # stays under 45° in the sideways print, and openings that cut it keep short roofs.
 RIB_WIDTH, RIB_SLOPE = 1.5, 2.7
@@ -120,10 +129,10 @@ def profile(p):
 
     heel, low, high, leg, tail = 3.35, 3.75, 3.1, 2.9, 1.65
 
-    def thickness(s):
-        # Map the resized panels to the reference thickness ramp.
-        original = s
-        reference = [
+    # Map the resized panels to the reference thickness ramp.
+    used = slice(None) if front else [0, 3, 4, 5, 6, 7]
+    reference = np.array(
+        [
             0,
             10,
             17.85398163,
@@ -133,8 +142,11 @@ def profile(p):
             258.83817309,
             434.5013095,
         ]
-        i = slice(None) if front else [0, 3, 4, 5, 6, 7]
-        s = np.interp(s, breaks[i], np.array(reference)[i])
+    )[used]
+
+    def thickness(s):
+        original = s
+        s = np.interp(s, breaks[used], reference)
         knots = [
             0,
             12,
@@ -187,7 +199,11 @@ def profile(p):
         t = (s - a[i]) / (a[i + 1] - a[i])
         base = v[i] + (v[i + 1] - v[i]) * t * t * (3 - 2 * t)
         if p["ramp"] != "reference":
-            light = PchipInterpolator(*LIGHT.T)
+            x, y = LIGHT.T
+            if p["ramp"] == "custom":
+                # The ends stay, for the logo and the rounded edge of the foot.
+                x, y = CURVE, np.r_[y[0], p["curve"], y[-1]]
+            light = PchipInterpolator(x, y)
             base = np.where(s < LIGHT[0, 0], base, light(np.maximum(s, LIGHT[0, 0])))
         if p["ramp"] == "ribbed":
             base = np.maximum(base * np.interp(s, *RIBBED.T), np.minimum(base, 1.65))
@@ -247,12 +263,21 @@ def profile(p):
         bend=bend,
         curve=curve,
         t=thickness,
+        knots=np.interp(CURVE[1:-1], reference, breaks[used]),
         rib=rib,
         p=p,
     )
     # Slope of the crown at the two sides.
     steep = -np.diff(sag(model, np.array([0, 0.1]), p["drop"]))[0] / 0.1
     return model
+
+
+def sampled(p):
+    """Values of the custom curve that keeps the thickness a design has now."""
+    if p["ramp"] == "custom":
+        return p["curve"]
+    model = profile(dict(p, wall=100))
+    return model.t(model.knots).round(3).tolist()
 
 
 def sag(model, z, drop):

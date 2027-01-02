@@ -15,7 +15,7 @@ QSlider { min-height: 16px; }
 QSlider::groove:horizontal { height: 4px; background: #e2eaef; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: #4a93ac; border-radius: 2px; }
 QSlider::handle:horizontal { width: 14px; background: #136c8f; border-radius: 7px; margin: -5px 0; }
-QFrame#panel QPushButton#primary { background: #126888; color: white; border-color: #126888; }
+QFrame#panel QPushButton#primary, QFrame#panel QPushButton:checked { background: #126888; color: white; border-color: #126888; }
 QFrame#panel QPushButton#primary:disabled {background: #d7e1e6; color: #526879; border-color: #d7e1e6; }
 QToolButton#info, QFrame#panel QToolButton#info { background: #e2eaef; color: #20607a; border: none; border-radius: 8px; min-width: 16px; max-width: 16px; min-height: 16px; max-height: 16px; font-size: 11px; font-weight: 700; padding: 0; }
 QFrame#panel QToolButton#info:hover, QFrame#panel QToolButton#info:focus { background: #126888; color: white; }

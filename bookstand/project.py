@@ -67,8 +67,10 @@ CONTROLS = [
     ("Finish", "rounding", "Rim rounding", 1.0, 0, 1, 0.05, "",
      "How rounded the edges of the ribs are. 0 leaves sharp edges, 1 is fully rounded."),
     ("Finish", "ramp", "Wall profile", "ribbed",
-     dict(ribbed="Light with side ribs", light="Light", reference="Experiment 18"), None, None, "",
-     "How the thickness changes along the stand. Light puts the plastic where the calculation shows that the stand bends, for the least weight. Light with side ribs has thinner panels and needs side ribs of about 2.5 mm along the whole side. Experiment 18 is the earlier, thicker profile."),
+     dict(ribbed="Light with side ribs", light="Light", reference="Experiment 18", custom="Custom curve"), None, None, "",
+     "How the thickness changes along the stand. Light puts the plastic where the calculation shows that the stand bends, for the least weight. Light with side ribs has thinner panels and needs side ribs of about 2.5 mm along the whole side. Experiment 18 is the earlier, thicker profile. Custom curve is the one you draw in the graph."),
+    ("Finish", "curve", "Thickness curve", [], 1.2, 5, 0.05, "mm",
+     "Shows the wall thickness from the front lip to the rear foot in a graph below the stand. Drag a point to change it and its neighbours, or hold Shift to move it alone. The arrow keys also choose and move a point. Changes become the custom curve, and the other wall profiles stay available. The profiles of the app never go below 1.65 mm. Side ribs come on top, and Panel thickness scales the curve."),
     ("Finish", "rib", "Side ribs", 2.5, 0, 3, 0.25, "mm",
      "Extra thickness of the two side borders. It is added behind the front panel and inside the stand, so the book still rests on a flat face. 0 leaves the borders as thick as the panels."),
     ("Finish", "rib_length", "Rib length", "full",
@@ -83,6 +85,8 @@ CONTROLS = [
     ("Finish", "depth", "Inlay depth", 0.8, 0.4, 1, 0.05, "mm",
      "How deep the second colour goes into the lip. Deeper gives a more solid colour and uses more of the second material."),
 ]  # fmt: skip
+# Values of a custom curve, which other wall profiles leave empty.
+CURVE_POINTS = 33
 DEFAULT = {key: d for _, key, _, d, *_ in CONTROLS}
 # Experiment 18, the reference of the profile and of older project files.
 REFERENCE = dict(
@@ -147,7 +151,7 @@ def maximum(p, hi):
 def validate(p):
     if not isinstance(p, dict) or p.keys() != DEFAULT.keys():
         raise ValueError("Missing or unknown design parameters")
-    for _, k, title, d, lo, hi, *_ in CONTROLS:
+    for _, k, title, d, lo, hi, _, unit, _ in CONTROLS:
         x = p[k]
         if type(d) is bool:
             if type(x) is not bool:
@@ -156,6 +160,13 @@ def validate(p):
         if type(d) is str:
             if type(x) is not str or x not in lo:
                 raise ValueError(f"{title} must be one of {', '.join(lo)}")
+            continue
+        if type(d) is list:
+            count = CURVE_POINTS if p["ramp"] == "custom" else 0
+            if type(x) is not list or len(x) != count:
+                raise ValueError(f"{title} must have {count} values")
+            if not all(type(v) in (int, float) and lo <= v <= hi for v in x):
+                raise ValueError(f"{title} must be between {lo} and {hi} {unit}")
             continue
         hi = maximum(p, hi)
         if (
@@ -170,13 +181,13 @@ def validate(p):
 
 def save(path, p):
     Path(path).write_text(
-        json.dumps(dict(bookstand=9, design=validate(p)), indent=2) + "\n"
+        json.dumps(dict(bookstand=10, design=validate(p)), indent=2) + "\n"
     )
 
 
 def load(path):
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or data.get("bookstand") not in range(1, 10):
+    if not isinstance(data, dict) or data.get("bookstand") not in range(1, 11):
         raise ValueError("Unsupported BookStand project")
     p = data.get("design")
     if data["bookstand"] == 1 and isinstance(p, dict):
@@ -196,6 +207,7 @@ def load(path):
         (7, ("packing",)),
         (8, ("shelf_size", "zones")),
         (9, ("rib", "rib_length")),
+        (10, ("curve",)),
     ]:
         if data["bookstand"] < version and isinstance(p, dict):
             p = {k: REFERENCE[k] for k in keys} | p

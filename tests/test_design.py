@@ -7,7 +7,7 @@ from scipy.spatial import cKDTree
 from shapely import LineString, Polygon, contains_xy, points
 from bookstand import project
 from bookstand.engine import build, mass
-from bookstand.profile import profile, sculpt
+from bookstand.profile import CURVE, profile, sampled, sculpt
 from bookstand.inlay import mark
 from bookstand.package import BED, place
 from bookstand.packing import tangent_circles
@@ -25,6 +25,7 @@ ADDED = {
     7: ("packing",),
     8: ("shelf_size", "zones"),
     9: ("rib", "rib_length"),
+    10: ("curve",),
 }
 
 
@@ -73,7 +74,8 @@ class TestDesign(unittest.TestCase):
 
     def test_version_2(self):
         """Older projects keep their pattern, the closed shelf and crown, and their walls."""
-        v8 = {k: v for k, v in project.REFERENCE.items() if k not in ADDED[9]}
+        v9 = {k: v for k, v in project.REFERENCE.items() if k not in ADDED[10]}
+        v8 = {k: v for k, v in v9.items() if k not in ADDED[9]}
         v7 = {k: v for k, v in v8.items() if k not in ADDED[8]}
         v6 = {k: v for k, v in v7.items() if k not in ADDED[7]}
         v5 = {k: v for k, v in v6.items() if k not in ADDED[6]}
@@ -84,6 +86,9 @@ class TestDesign(unittest.TestCase):
             path = Path(d) / "old.json"
             path.write_text(json.dumps(dict(bookstand=2, design=dict(old, rows=12))))
             self.assertEqual(project.load(path), dict(project.REFERENCE, rows=12))
+            v9 = dict(v9, ramp="ribbed", rib=2.0)
+            path.write_text(json.dumps(dict(bookstand=9, design=v9)))
+            self.assertEqual(project.load(path), {**project.REFERENCE, **v9})
             v8 = dict(v8, open_shelf=True, open_crown=True, ramp="light", zones="same")
             path.write_text(json.dumps(dict(bookstand=8, design=v8)))
             self.assertEqual(project.load(path), {**project.REFERENCE, **v8})
@@ -232,6 +237,39 @@ class TestDesign(unittest.TestCase):
             m = profile(dict(project.DEFAULT, lean=tilt))
             self.assertAlmostEqual(m.u @ m.n, 0.0)
             self.assertTrue(np.all(m.t(np.arange(434)) > 0))
+
+    def test_custom_curve(self):
+        """A custom curve starts from any wall profile, and its limits can be built."""
+        n = project.CURVE_POINTS
+        self.assertEqual(n, len(CURVE) - 2)
+        for ramp, close in (("ribbed", 0.11), ("light", 0.06), ("reference", 0.15)):
+            for change in (dict(), dict(front=False, height=220.0, lean=20, wall=85)):
+                p = dict(project.DEFAULT, ramp=ramp, **change)
+                old = profile(p)
+                new = profile(dict(p, ramp="custom", curve=sampled(p)))
+                s = np.linspace(0, old.breaks[-1], 2000)
+                self.assertLess(abs(new.t(s) - old.t(s)).max(), close)
+        p = dict(project.DEFAULT, ramp="custom", curve=[2.0] * n)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "curve.json"
+            project.save(path, p)
+            self.assertEqual(project.load(path), p)
+        for bad in ([], [2.0] * (n - 1), [2.0] * (n - 1) + [5.1], [True] * n, None):
+            with self.assertRaises(ValueError):
+                project.validate(dict(p, curve=bad))
+        with self.assertRaises(ValueError):
+            project.validate(dict(p, ramp="light"))
+        for change in (
+            dict(curve=[1.2] * n, wall=85),
+            dict(curve=[5.0] * n, wall=120, rib=3.0),
+            dict(curve=[1.2, 5.0] * (n // 2) + [1.2]),
+            dict(curve=[5.0, 1.2] * (n // 2) + [5.0], front=False, pattern="circles"),
+        ):
+            with self.subTest(change):
+                q = dict(p, **change)
+                holes = design(profile(q))
+                for part in build(q, holes=holes)[::2]:
+                    check(part, 2 - 2 * len(holes))
 
     def test_mark(self):
         logo = mark(75, 0.68)

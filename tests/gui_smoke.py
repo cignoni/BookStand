@@ -111,6 +111,58 @@ def navigation():
     view.look_from(start)
 
 
+def graph_edits():
+    """Draw a curve, leave it for another wall profile and return to it."""
+    graph, ramp = window.graph, window.inputs["ramp"]
+    window.tabs.setCurrentIndex(2)
+    window.camera.setCurrentIndex(0)
+    window.graphbutton.click()
+    QTest.qWait(200)
+
+    def height(i):
+        knot = graph.model.knots[i : i + 1]
+        return graph.model.t(knot)[0], graph.place(knot, graph.model.t(knot))[0]
+
+    def pull(i, pixels, key=Qt.NoModifier):
+        at = height(i)[1]
+        for kind, y, held in [
+            (QEvent.MouseMove, 0, Qt.NoButton),
+            (QEvent.MouseButtonPress, 0, Qt.LeftButton),
+            (QEvent.MouseMove, pixels, Qt.LeftButton),
+            (QEvent.MouseButtonRelease, pixels, Qt.NoButton),
+        ]:
+            point = at - QPointF(0, y)
+            button = Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton
+            place = graph.mapToGlobal(point)
+            app.sendEvent(graph, QMouseEvent(kind, point, place, button, held, key))
+        assert abs(height(i)[1].y() - (at.y() - pixels)) < 0.1
+        assert "mark" in window.view.actors
+
+    window.inputs["wall"].setValue(110)
+    before, near = height(14)[0], height(15)[0]
+    pull(14, 30)
+    assert ramp.currentData() == "custom" and height(15)[0] > near + 0.5
+    shot("curve")
+    wait()
+    assert window.last["curve"] == graph.values and height(14)[0] > before + 1
+    near = height(15)[0]
+    pull(14, -10, Qt.ShiftModifier)
+    assert height(15)[0] == near
+    drawn = graph.values
+    ramp.setCurrentIndex(ramp.findData("light"))
+    assert window.parameters()["curve"] == []
+    ramp.setCurrentIndex(ramp.findData("custom"))
+    assert window.parameters()["curve"] == drawn
+    QTest.keyClick(graph, Qt.Key_Up)
+    assert np.isclose(graph.values[14], drawn[14] + 0.05)
+    QTest.keyClick(graph, Qt.Key_Right)
+    assert graph.at == 15
+    wait()
+    window.graphbutton.click()
+    graph.point(-1)
+    assert "mark" not in window.view.actors
+
+
 try:
     wait()
     assert window.last == DEFAULT
@@ -192,6 +244,7 @@ try:
     assert len(window.view.actors) == plain and window.legend.isHidden()
     window.camera.setCurrentIndex(4)
     shot("logo")
+    graph_edits()
     controls = window.inputs
     window.inputs["lloyd"].setValue(6)
     for name, shown in [

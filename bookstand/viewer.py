@@ -7,6 +7,7 @@ from pyvistaqt import QtInteractor
 from PySide6.QtCore import Qt, Signal
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 from . import arcball, book
+from .profile import sculpt
 
 # The MeshLab mapping. On macOS Qt reports the Command key as Control.
 GESTURES = {
@@ -159,6 +160,33 @@ class Viewer(QtInteractor):
         if "mm" in self.reference.array_names:
             msg += f"   ·   {self.reference['mm'][i]:.3f} mm"
         self.probed.emit(msg)
+
+    def mark(self, i):
+        """Outline the section at a point of the thickness curve, or none."""
+        self.remove_actor("mark", render=False)
+        if i >= 0 and self.model and self.reference is None:
+            model, s = self.model, self.model.knots[i]
+            z = np.linspace(0, model.width, 120)
+            a, at, b = model.curve(np.array([s - 0.001, s, s + 0.001]))
+            normal = (b - a)[::-1] * [1, -1] / 0.002
+            half = model.t(np.array([s])) / 2 + 0.3
+            back = half + model.rib(np.full_like(z, s), z)
+            sides = [
+                sculpt(model, np.c_[at + np.outer(offset, normal), z])
+                for offset in (np.full_like(z, -half[0]), back)
+            ]
+            loop = np.vstack([sides[0], sides[1][::-1], sides[0][:1]])
+            self.add_mesh(
+                pv.lines_from_points(loop),
+                name="mark",
+                color="#f0561d",
+                line_width=4,
+                lighting=False,
+                pickable=False,
+                reset_camera=False,
+                render=False,
+            )
+        self.render()
 
     def deform(self, factor):
         if self.reference is None or "U" not in self.reference.array_names:
